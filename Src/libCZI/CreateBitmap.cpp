@@ -12,8 +12,6 @@
 #include "decoder_chunkedcompression.h"
 
 #include "decoder_zstd.h"
-#include <stdexcept>
-#include <string>
 
 #include <limits>
 
@@ -80,7 +78,18 @@ namespace
         return static_cast<std::uint32_t>(stride);
     }
 
-    std::shared_ptr<libCZI::IBitmapData> CreateBitmapFromSubBlockData_JpgXr(
+    std::shared_ptr<IDecoder> GetRequiredDecoder(ImageDecoderType type, const char* codec_name)
+    {
+        auto decoder = GetSite()->GetDecoder(type, nullptr);
+        if (!decoder)
+        {
+            throw std::runtime_error(std::string("The site does not provide a decoder for ") + codec_name + ".");
+        }
+
+        return decoder;
+    }
+
+    std::shared_ptr<libCZI::IBitmapData> CreateBitmapFromSubBlockData_Generic(
             const void* pv,
             size_t size,
             libCZI::PixelType pixelType,
@@ -201,7 +210,7 @@ namespace
             std::uint32_t height,
             bool handle_zstd_data_size_mismatch)
     {
-        auto dec = GetRequiredDecoder(ImageDecoderType::ZStd0, "Zstd0");
+        auto dec = GetRequiredDecoder(ImageDecoderType::ZStd0, "ZStd0");
         return dec->Decode(
                         pv,
                         size,
@@ -227,7 +236,7 @@ namespace
             std::uint32_t height,
             bool handle_zstd_data_size_mismatch)
     {
-        auto dec = GetRequiredDecoder(ImageDecoderType::ZStd1, "Zstd1");
+        auto dec = GetRequiredDecoder(ImageDecoderType::ZStd1, "ZStd1");
         return dec->Decode(
                         pv,
                         size,
