@@ -14,6 +14,8 @@
 #include "decoder_zstd.h"
 
 #include <limits>
+#include <string>
+#include <stdexcept>
 
 using namespace libCZI;
 using namespace libCZI::detail;
