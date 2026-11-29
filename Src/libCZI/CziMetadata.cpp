@@ -114,6 +114,12 @@ static bool TryConvert(IXmlNodeRead* node, typename t::type* p)
         {
             i = t::convert(str, &posFirstCharNotParsed);
 
+            // Reject empty strings and values containing no number, including whitespace-only strings.
+            if (posFirstCharNotParsed == 0)
+            {
+                return false;
+            }
+
             // where we stopped parsing, we expect to find only spaces - otherwise we have a parse-error and return false
             while (posFirstCharNotParsed < str.length())
             {

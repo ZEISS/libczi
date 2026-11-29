@@ -1023,3 +1023,32 @@ TEST(MetadataReading, NumericTrailingWhitespaceAcrossAllAccessors)
         EXPECT_EQ(u64, expectedValue);
     }
 }
+
+TEST(MetadataReading, WhitespaceOnlyFloatingPointValuesAreRejected)
+{
+    for (const auto& value : {
+        std::make_pair(" ", "&#32;"),
+        std::make_pair("\t", "&#9;"),
+        std::make_pair("\r\n  ", "&#13;&#10;&#32;&#32;") })
+    {
+        SCOPED_TRACE(value.second);
+        // Character references preserve whitespace-only PCDATA for the conversion test.
+        auto segment = make_shared<InlineXmlMetadataSegment>(
+            std::string("<ImageDocument><Value>") + value.second + "</Value></ImageDocument>");
+        auto metadata = CreateMetaFromMetadataSegment(segment.get());
+        ASSERT_TRUE(metadata->IsXmlValid());
+        auto node = metadata->GetChildNodeReadonly("ImageDocument/Value");
+        ASSERT_TRUE(node);
+
+        std::wstring text;
+        ASSERT_TRUE(node->TryGetValue(&text));
+        ASSERT_EQ(text, std::wstring(value.first, value.first + std::strlen(value.first)));
+
+        double double_value = 7.5;
+        float float_value = 7.5f;
+        EXPECT_FALSE(node->TryGetValueAsDouble(&double_value));
+        EXPECT_DOUBLE_EQ(double_value, 7.5);
+        EXPECT_FALSE(node->TryGetValueAsFloat(&float_value));
+        EXPECT_FLOAT_EQ(float_value, 7.5f);
+    }
+}
