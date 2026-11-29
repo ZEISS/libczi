@@ -69,6 +69,90 @@ TEST(CZIAPI_Reader, ConstructExternalInputStreamAndOpenCZIAndCheck)
     ASSERT_EQ(1, input_stream_release_call_count) << "The 'external input-stream-object' is not released as expected.";
 }
 
+// Regression test: an ordinary CZI whose metadata has no 'Metadata/DisplaySetting' node
+// must NOT yield a "valid" display-settings handle that wraps an empty shared_ptr.
+// CCziMetadataDocumentInfo::GetDisplaySettings() returns an empty shared_ptr in that case;
+// libCZI_CziDocumentInfoGetDisplaySettings must report failure rather than returning OK with
+// a handle that dereferences null on the next libCZI_DisplaySettings* call.
+TEST(CZIAPI_Reader, GetDisplaySettingsOnCziWithoutDisplaySettingNodeReportsFailure)
+{
+    // A mosaic CZI created here carries only the auto-prepared dimension/channel metadata; it
+    // has no 'Metadata/DisplaySetting' node.
+    Utilities::MosaicInfo mosaic_info{ 5,5,{ {0,0,1}, {10,10,2}, {10,0,3}, {0,10,4} } };
+    auto czi_data = Utilities::CreateMosaicCzi(mosaic_info);
+    auto memory_input_stream_handler_object = new MemoryInputStream(get<0>(czi_data).get(), get<1>(czi_data));
+
+    int input_stream_release_call_count = 0;
+    ExternalInputStreamStructInterop external_input_stream_struct;
+    external_input_stream_struct.opaque_handle1 = reinterpret_cast<uintptr_t>(memory_input_stream_handler_object);
+    external_input_stream_struct.opaque_handle2 = reinterpret_cast<uintptr_t>(&input_stream_release_call_count);
+    external_input_stream_struct.read_function = [](uintptr_t opaque_handle1, uintptr_t opaque_handle2, uint64_t offset, void* pv, uint64_t size, uint64_t* ptrBytesRead, ExternalStreamErrorInfoInterop* error_info) -> int32_t
+        {
+            (void)opaque_handle2;
+            auto memory_input_stream_handler = reinterpret_cast<MemoryInputStream*>(opaque_handle1);
+            return memory_input_stream_handler->Read(offset, pv, size, ptrBytesRead, error_info);
+        };
+    external_input_stream_struct.close_function = [](uintptr_t opaque_handle1, uintptr_t opaque_handle2)->void
+        {
+            auto memory_input_stream_handler = reinterpret_cast<MemoryInputStream*>(opaque_handle1);
+            delete memory_input_stream_handler;
+            auto input_stream_release_call_count = reinterpret_cast<int*>(opaque_handle2);
+            ++(*input_stream_release_call_count);
+        };
+
+    InputStreamObjectHandle stream_object;
+    LibCZIApiErrorCode error_code = libCZI_CreateInputStreamFromExternal(&external_input_stream_struct, &stream_object);
+    ASSERT_EQ(LibCZIApi_ErrorCode_OK, error_code);
+
+    CziReaderObjectHandle reader_object;
+    error_code = libCZI_CreateReader(&reader_object);
+    ASSERT_EQ(LibCZIApi_ErrorCode_OK, error_code);
+
+    ReaderOpenInfoInterop reader_open_info;
+    reader_open_info.streamObject = stream_object;
+    error_code = libCZI_ReaderOpen(reader_object, &reader_open_info);
+    ASSERT_EQ(LibCZIApi_ErrorCode_OK, error_code);
+
+    error_code = libCZI_ReleaseInputStream(stream_object);
+    ASSERT_EQ(LibCZIApi_ErrorCode_OK, error_code);
+
+    MetadataSegmentObjectHandle metadata_segment_object;
+    error_code = libCZI_ReaderGetMetadataSegment(reader_object, &metadata_segment_object);
+    ASSERT_EQ(LibCZIApi_ErrorCode_OK, error_code);
+
+    CziDocumentInfoHandle czi_document_info;
+    error_code = libCZI_MetadataSegmentGetCziDocumentInfo(metadata_segment_object, &czi_document_info);
+    ASSERT_EQ(LibCZIApi_ErrorCode_OK, error_code);
+
+    // Poison the out-parameter so that, if the function wrongly returns OK, we can still
+    // detect that it never wrote a real handle (and must not dereference it).
+    DisplaySettingsHandle display_settings_handle = kInvalidObjectHandle;
+    error_code = libCZI_CziDocumentInfoGetDisplaySettings(czi_document_info, &display_settings_handle);
+
+    // Core assertion of the regression: no DisplaySetting node -> the call must fail, NOT return
+    // OK with a handle wrapping an empty shared_ptr. gtest ASSERT_* returns from the test on
+    // failure, so on the buggy code path we stop here and never dereference the bogus handle.
+    ASSERT_NE(LibCZIApi_ErrorCode_OK, error_code)
+        << "Expected a failure code for a CZI without a Metadata/DisplaySetting node, but got OK "
+            "(handle wraps an empty shared_ptr and would crash on the next call).";
+    ASSERT_EQ(LibCZIApi_ErrorCode_UnspecifiedError, error_code);
+    EXPECT_EQ(kInvalidObjectHandle, display_settings_handle);
+
+    EXPECT_EQ(LibCZIApi_ErrorCode_InvalidArgument,
+        libCZI_CziDocumentInfoGetDisplaySettings(czi_document_info, nullptr));
+    EXPECT_EQ(LibCZIApi_ErrorCode_InvalidArgument,
+        libCZI_CziDocumentInfoGetDisplaySettings(kInvalidObjectHandle, &display_settings_handle));
+
+    error_code = libCZI_ReleaseCziDocumentInfo(czi_document_info);
+    ASSERT_EQ(LibCZIApi_ErrorCode_OK, error_code);
+    error_code = libCZI_ReleaseMetadataSegment(metadata_segment_object);
+    ASSERT_EQ(LibCZIApi_ErrorCode_OK, error_code);
+    error_code = libCZI_ReleaseReader(reader_object);
+    ASSERT_EQ(LibCZIApi_ErrorCode_OK, error_code);
+
+    ASSERT_EQ(1, input_stream_release_call_count) << "The 'external input-stream-object' is not released as expected.";
+}
+
 TEST(CZIAPI_Reader, ConstructCziAndOpenCziAndCheckContent)
 {
     Utilities::MosaicInfo  mosaic_info{ 5,5,{ {0,0,1}, {10,10,2}, {10,0,3}, {0,10,4}} };

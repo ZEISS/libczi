@@ -497,3 +497,67 @@ TEST(JxrlibCodec, CallDecoderExpectingADifferentBitmapTypeAndExpectException)
             exception);
     }
 }
+
+TEST(JxrlibCodec, DecodeMalformedJpgXrContainerSignatureRejectedCleanly)
+{
+    // Verifies rejection of a malformed JPEG-XR container signature.
+    // The jxrlib container reader previously searched a two-byte,
+    // non-NUL-terminated signature as a C string, which could read beyond the
+    // signature buffer. The malformed signature must be rejected cleanly.
+
+    // The first six bytes encode the compression mode, pixel type, width, and
+    // height; the remaining bytes are passed to the JPEG-XR decoder.
+    const std::vector<uint8_t> fixture_bytes{
+        0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab,
+        0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab,
+        0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab,
+        0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab,
+        0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0xab, 0x00, 0x00, 0x09, 0x09,
+        0x01, 0x00, 0x00, 0x30
+    };
+    ASSERT_EQ(fixture_bytes.size(), 84u);
+
+    constexpr size_t kHeaderSize = 6;
+    constexpr uint32_t kMaxDimension = 1024;
+    ASSERT_GT(fixture_bytes.size(), kHeaderSize);
+
+    // These selector values choose JPEG-XR compression and Bgr24.
+    ASSERT_EQ(fixture_bytes[0] % 7u, 3u);
+    ASSERT_EQ(fixture_bytes[1] % 12u, 3u);
+
+    const uint32_t width =
+        (static_cast<uint32_t>(fixture_bytes[2]) |
+            (static_cast<uint32_t>(fixture_bytes[3]) << 8)) %
+            (kMaxDimension + 1);
+    const uint32_t height =
+        (static_cast<uint32_t>(fixture_bytes[4]) |
+            (static_cast<uint32_t>(fixture_bytes[5]) << 8)) %
+            (kMaxDimension + 1);
+
+    const uint8_t* payload = fixture_bytes.data() + kHeaderSize;
+    const size_t payload_size = fixture_bytes.size() - kHeaderSize;
+
+    EXPECT_THROW(
+        CreateBitmapFromSubBlockData(
+        CompressionMode::JpgXr,
+        payload,
+        payload_size,
+        PixelType::Bgr24,
+        width,
+        height,
+        nullptr),
+        std::runtime_error);
+
+    CreateBitmapOptions strict_options;
+    strict_options.handle_jpgxr_bitmap_mismatch = false;
+    EXPECT_THROW(
+        CreateBitmapFromSubBlockData(
+        CompressionMode::JpgXr,
+        payload,
+        payload_size,
+        PixelType::Bgr24,
+        width,
+        height,
+        &strict_options),
+        std::runtime_error);
+}

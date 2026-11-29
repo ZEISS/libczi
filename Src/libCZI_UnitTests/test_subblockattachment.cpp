@@ -170,6 +170,63 @@ TEST(SubBlockAttachment, InvalidChunkContainer1Test)
     );
 }
 
+TEST(SubBlockAttachment, ChunkSizeUint32WraparoundIsRejectedTest)
+{
+    // Verifies that chunk bounds validation rejects a payload size that would wrap
+    // the bounds calculation in 32-bit unsigned arithmetic.
+    //
+    // For a declared size of 0xFFFFFFF0, the expression
+    // 'offset + 20 + chunk_info.size' evaluates to 4 when offset is zero. A check
+    // against that wrapped value could accept a buffer larger than 4 bytes, even
+    // though the chunk claims a payload of nearly 4 GiB. The chunk must be rejected
+    // before it is delivered to the enumeration callback.
+    //
+    // The buffer is the minimum legal chunk-container size (21 bytes) and does not
+    // contain the declared payload. This keeps the test focused on rejecting the
+    // invalid size without requiring a large allocation or reading beyond the buffer.
+    // Without the bounds check, the callback would be invoked and the test would fail.
+
+    string xml_string =
+        "<METADATA>\n"
+        "  <AttachmentSchema>\n"
+        "    <DataFormat>CHUNKCONTAINER</DataFormat>\n"
+        "  </AttachmentSchema>\n"
+        "</METADATA>";
+    const vector<uint8_t> metadata(xml_string.begin(), xml_string.end());
+
+    const auto mockSubBlock = make_shared<MockSubBlockOnlyAttachment>();
+    mockSubBlock->SetBuffer(libCZI::ISubBlock::MemBlkType::Metadata, metadata);
+    mockSubBlock->SetBuffer(libCZI::ISubBlock::MemBlkType::Attachment,
+        {
+            // arbitrary (non-mask) chunk GUID (16 bytes)
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+            // declared chunk payload size = 0xFFFFFFF0 (the value that wraps the 32-bit bounds check)
+            0xF0, 0xFF, 0xFF, 0xFF,
+            // one payload byte -> total buffer is exactly the 21-byte minimum
+            0x00,
+        });
+
+    const auto sub_block_metadata = CreateSubBlockMetadataFromSubBlock(mockSubBlock.get());
+    ASSERT_NE(sub_block_metadata, nullptr);
+
+    const auto sub_block_metadata_accessor = CreateSubBlockAttachmentAccessor(mockSubBlock, sub_block_metadata);
+
+    // The invalid chunk size must be rejected before the callback is invoked.
+    bool functor_called = false;
+    EXPECT_THROW(
+        sub_block_metadata_accessor->EnumerateChunksInChunkContainer(
+        [&functor_called](int /*index*/, const ISubBlockAttachmentAccessor::ChunkInfo& /*info*/)
+        {
+            functor_called = true;
+            return true; // continue enumeration
+        }),
+        libCZI::LibCZICZIParseException
+    );
+
+    // The fix rejects the corrupt chunk size before ever delivering a chunk.
+    EXPECT_FALSE(functor_called);
+}
+
 TEST(SubBlockAttachment, GetValidPixelMaskFromChunkContainerScenario1Test)
 {
     string xml_string =

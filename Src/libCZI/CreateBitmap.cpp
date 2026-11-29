@@ -5,6 +5,7 @@
 #include "bitmapData.h"
 #include "Site.h"
 #include "libCZI.h"
+#include "libCZI_exceptions.h"
 #include "BitmapOperations.h"
 #include "libCZI_Config_Internal.h"
 #include "CziSubBlock.h"
@@ -14,23 +15,72 @@
 #include <stdexcept>
 #include <string>
 
+#include <limits>
+
 using namespace libCZI;
 using namespace libCZI::detail;
 
 namespace
 {
-    std::shared_ptr<IDecoder> GetRequiredDecoder(ImageDecoderType type, const char* codec_name)
+    /// Calculate the row stride in bytes for uncompressed bitmap data and validate its dimensions.
+    /// Rows in the source data have no padding, so the stride is width times bytes per pixel.
+    /// Compute this product in size_t arithmetic and check that it fits the bitmap's uint32_t
+    /// stride field. For example, Bgr48 uses six bytes per pixel: a width of 715827883 requires
+    /// 4294967298 bytes per row, whereas a 32-bit multiplication would wrap to 2. Using that
+    /// wrapped stride would produce a bitmap whose reported width exceeds its backing storage,
+    /// allowing subsequent pixel operations to read or write beyond the buffer.
+    ///
+    /// As in the zstd and chunked-compression decoders, reject zero dimensions and unrepresentable
+    /// strides. Also check that height times stride fits size_t before callers calculate the total
+    /// source data size. These checks run before creating a bitmap descriptor, allocating memory,
+    /// or copying pixels.
+    ///
+    /// \param  pixel_type  The pixel type of the bitmap.
+    /// \param  width       The width of the bitmap, in pixels.
+    /// \param  height      The height of the bitmap, in pixels.
+    ///
+    /// \exception  LibCZICZIParseException  Thrown (with ErrorCode::CorruptedData) if the dimensions
+    ///                                      and pixel-type describe an invalid or out-of-range
+    ///                                      bitmap geometry.
+    ///
+    /// \returns    The validated row-stride in bytes, guaranteed to be in the range [1, UINT32_MAX].
+    std::uint32_t CalculateUncompressedStrideAndValidate(libCZI::PixelType pixel_type, std::uint32_t width, std::uint32_t height)
     {
-        auto decoder = GetSite()->GetDecoder(type, nullptr);
-        if (!decoder)
+        if (width == 0 || height == 0)
         {
-            throw std::runtime_error(std::string("The site does not provide a decoder for ") + codec_name + ".");
+            throw LibCZICZIParseException("width and height must be greater than zero.", LibCZICZIParseException::ErrorCode::CorruptedData);
         }
 
-        return decoder;
+        // GetBytesPerPel throws std::invalid_argument for an unsupported pixel type;
+        // all supported pixel types have a nonzero byte count.
+        const std::size_t bytes_per_pixel = CziUtils::GetBytesPerPel(pixel_type);
+
+        // Compute the line-size in size_t-wide arithmetic. Guard the multiply itself so it cannot
+        // overflow size_t on platforms whose size_t is only 32-bit wide.
+        if (static_cast<std::size_t>(width) > (std::numeric_limits<std::size_t>::max)() / bytes_per_pixel)
+        {
+            throw LibCZICZIParseException("Invalid bitmap width/pixel type: size overflow.", LibCZICZIParseException::ErrorCode::CorruptedData);
+        }
+
+        const std::size_t stride = static_cast<std::size_t>(width) * bytes_per_pixel;
+
+        // Bitmap strides are stored as uint32_t. Reject values that would be truncated
+        // and make the descriptor's row width inconsistent with its backing storage.
+        if (stride == 0 || stride > (std::numeric_limits<std::uint32_t>::max)())
+        {
+            throw LibCZICZIParseException("Invalid stride calculated from width and pixel type (overflows uint32_t).", LibCZICZIParseException::ErrorCode::CorruptedData);
+        }
+
+        // Callers multiply the validated stride by height to obtain the source data size.
+        if (static_cast<std::size_t>(height) > (std::numeric_limits<std::size_t>::max)() / stride)
+        {
+            throw LibCZICZIParseException("Invalid bitmap height/stride: size overflow.", LibCZICZIParseException::ErrorCode::CorruptedData);
+        }
+
+        return static_cast<std::uint32_t>(stride);
     }
 
-    std::shared_ptr<libCZI::IBitmapData> CreateBitmapFromSubBlockData_Generic(
+    std::shared_ptr<libCZI::IBitmapData> CreateBitmapFromSubBlockData_JpgXr(
             const void* pv,
             size_t size,
             libCZI::PixelType pixelType,
@@ -203,8 +253,9 @@ namespace
                                             std::uint32_t height,
                                             bool handle_uncompressed_data_size_mismatch)
     {
-        // The stride with an uncompressed bitmap in CZI is exactly the line-size.
-        const std::uint32_t source_stride = width * CziUtils::GetBytesPerPel(pixelType);
+        // Uncompressed source rows have no padding. Validate their stride and total size
+        // before allocating a destination bitmap or copying pixels.
+        const std::uint32_t source_stride = CalculateUncompressedStrideAndValidate(pixelType, width, height);
         const size_t expected_size = static_cast<size_t>(source_stride) * height;
 
         if (expected_size <= size)
@@ -273,8 +324,9 @@ namespace
     {
         const auto& sub_block_info = subBlk->GetSubBlockInfo();
 
-        // The stride with an uncompressed bitmap in CZI is exactly the line-size.
-        const std::uint32_t stride = sub_block_info.physicalSize.w * CziUtils::GetBytesPerPel(sub_block_info.pixelType);
+        // Uncompressed source rows have no padding. Validate their stride and total size
+        // before exposing the source buffer through a bitmap descriptor or copying its pixels.
+        const std::uint32_t stride = CalculateUncompressedStrideAndValidate(sub_block_info.pixelType, sub_block_info.physicalSize.w, sub_block_info.physicalSize.h);
         const size_t expected_size = static_cast<size_t>(stride) * sub_block_info.physicalSize.h;
 
         size_t size;

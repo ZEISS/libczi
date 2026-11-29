@@ -121,6 +121,8 @@ static bool TryConvert(IXmlNodeRead* node, typename t::type* p)
                 {
                     return false;
                 }
+
+                ++posFirstCharNotParsed;
             }
         }
         catch (invalid_argument&)

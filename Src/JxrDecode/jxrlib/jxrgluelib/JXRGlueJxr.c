@@ -1812,7 +1812,7 @@ ERR JXRLIB_API(ReadContainer)(
     //================================
     // Header
     Call(pWS->Read(pWS, szSig, sizeof(szSig))); offPos += 2;
-    FailIf(szSig != strstr(szSig, "II"), WMP_errUnsupportedFormat);
+    FailIf('I' != szSig[0] || 'I' != szSig[1], WMP_errUnsupportedFormat);
 
     Call(JXRLIB_API(GetUShort)(pWS, offPos, &uWmpID)); offPos += 2;
     FailIf(WMP_valWMPhotoID != (0x00FF & uWmpID), WMP_errUnsupportedFormat);

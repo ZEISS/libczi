@@ -12,6 +12,44 @@ using namespace libCZI;
 using namespace libCZI::detail;
 using namespace std;
 
+TEST(BitmapData, DefaultPitchPreservesFourByteAlignment)
+{
+    for (uint32_t width : {1u, 2u, 3u, 4u, 5u})
+    {
+        for (PixelType type : {PixelType::Gray8, PixelType::Gray16, PixelType::Bgr48})
+        {
+            const auto bitmap = CStdBitmapData::Create(type, width, 2);
+            const ScopedBitmapLockerSP lock(bitmap);
+            const uint32_t expected = ((width * Utils::GetBytesPerPixel(type) + 3) / 4) * 4;
+            EXPECT_EQ(lock.stride, expected);
+        }
+    }
+}
+
+TEST(BitmapData, DefaultPitchChecksArithmeticBoundaries)
+{
+    // Supply a non-null placeholder: inspect descriptors only, never pixel storage.
+    // This keeps a regressed overflow check from requesting a multi-gigabyte allocation.
+    struct DescriptorOnlyAllocator
+    {
+        void* Allocate(uint64_t) { return this; }
+        void Free(void*) {}
+    };
+    using Bitmap = CBitmapData<DescriptorOnlyAllocator>;
+    const auto max_width = (numeric_limits<uint32_t>::max)();
+
+    // Largest representable aligned pitch, and the first width whose rounding exceeds it.
+    const auto bitmap = Bitmap::Create(PixelType::Gray8, max_width - 3, 1);
+    const ScopedBitmapLockerSP lock(bitmap);
+    EXPECT_EQ(lock.stride, max_width - 3);
+    EXPECT_THROW(Bitmap::Create(PixelType::Gray8, max_width - 2, 1), overflow_error);
+    EXPECT_THROW(Bitmap::Create(PixelType::Bgr48, 715827883u, 1), overflow_error);
+
+    // Border multiplication and addition must be widened before evaluation.
+    EXPECT_THROW(Bitmap::Create(PixelType::Gray8, 1, 1, 0, 0, 0x80000000u), overflow_error);
+    EXPECT_THROW(Bitmap::Create(PixelType::Gray8, max_width, 1, 0, 0, 1), overflow_error);
+}
+
 namespace
 {
     string BitonalBitmapToString(IBitonalBitmapData* bitonal_bitmap, const char* line_end = "")

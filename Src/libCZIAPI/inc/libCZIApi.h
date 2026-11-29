@@ -183,8 +183,8 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_ReaderGetAttachmentInfoFromDire
 /// \returns  An error-code indicating success or failure of the operation.
 EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_ReaderReadAttachment(CziReaderObjectHandle reader_object, std::int32_t index, AttachmentObjectHandle* attachment_object);
 
-/// Release the specified reader-object. After this function is called, the handle is no
-/// longer valid.
+/// Release the specified reader-object. On successful release, the handle and all copies of its value
+/// are invalid and must not be used or released again.
 ///
 /// \param  reader_object   The reader object.
 ///
@@ -253,10 +253,9 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_CreateInputStreamFromFileUTF8(c
 /// \returns    An error-code indicating success or failure of the operation.
 EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_CreateInputStreamFromExternal(const ExternalInputStreamStructInterop* external_input_stream_struct, InputStreamObjectHandle* stream_object);
 
-/// Release the specified input stream object. After this function is called, the handle is no
-/// longer valid. Note that calling this function will only decrement the usage count of the
-/// underlying object; whereas the object itself (and the resources it holds) will only be
-/// released when the usage count reaches zero.
+/// Release the specified input stream object. On successful release, the handle and all copies of its
+/// value are invalid and must not be used or released again. This function only decrements the
+/// underlying object's usage count; the object and its resources are released when the count reaches zero.
 ///
 /// \param  stream_object   The input stream object.
 ///
@@ -303,7 +302,8 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_SubBlockGetInfo(SubBlockObjectH
 /// \returns    An error-code indicating success or failure of the operation.
 EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_SubBlockGetRawData(SubBlockObjectHandle sub_block_object, std::int32_t type, std::uint64_t* size, void* data);
 
-/// Release the specified sub-block object.
+/// Release the specified sub-block object. On successful release, the handle and all copies of its value
+/// are invalid and must not be used or released again.
 ///
 /// \param  sub_block_object The sub block object to be released.
 ///
@@ -343,7 +343,8 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_AttachmentGetInfo(AttachmentObj
 /// \returns    An error-code indicating success or failure of the operation.
 EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_AttachmentGetRawData(AttachmentObjectHandle attachment_object, std::uint64_t* size, void* data);
 
-/// Release the specified attachment object.
+/// Release the specified attachment object. On successful release, the handle and all copies of its value
+/// are invalid and must not be used or released again.
 ///
 /// \param  attachment_object The attachment object to be released.
 ///
@@ -397,6 +398,7 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_BitmapCopyTo(BitmapObjectHandle
 
 /// Release the specified bitmap object.
 /// It is a fatal error trying to release a bitmap object that is still locked.
+/// On successful release, the handle and all copies of its value are invalid; do not use or release them again.
 ///
 /// \param  bitmap_object The bitmap object.
 ///
@@ -427,7 +429,8 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_MetadataSegmentGetMetadataAsXml
 /// \returns    An error-code indicating success or failure of the operation.
 EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_MetadataSegmentGetCziDocumentInfo(MetadataSegmentObjectHandle metadata_segment_object, CziDocumentInfoHandle* czi_document_info);
 
-/// Release the specified metadata-segment object.
+/// Release the specified metadata-segment object. On successful release, the handle and all copies of its value
+/// are invalid and must not be used or released again.
 ///
 /// \param  metadata_segment_object The metadata-segment object to be released.
 ///
@@ -495,7 +498,8 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_CziDocumentInfoGetDisplaySettin
 /// \returns        An error-code indicating success or failure of the operation.
 EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_CziDocumentInfoGetDimensionInfo(CziDocumentInfoHandle czi_document_info, std::uint32_t dimension_index, void** dimension_info_json);
 
-/// Release the specified CZI-document-info object.
+/// Release the specified CZI-document-info object. On successful release, the handle and all copies of its value
+/// are invalid and must not be used or released again.
 ///
 /// \param  czi_document_info The CZI-document-info object.
 ///
@@ -530,10 +534,9 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_CreateOutputStreamForFileWide(c
 ///                 indicates unsuccessful operation.
 EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_CreateOutputStreamForFileUTF8(const char* filename, bool overwrite, OutputStreamObjectHandle* output_stream_object);
 
-/// Release the specified output stream object. After this function is called, the handle is no
-/// longer valid. Note that calling this function will only decrement the usage count of the
-/// underlying object; whereas the object itself (and the resources it holds) will only be
-/// released when the usage count reaches zero.
+/// Release the specified output stream object. On successful release, the handle and all copies of its
+/// value are invalid and must not be used or released again. This function only decrements the
+/// underlying object's usage count; the object and its resources are released when the count reaches zero.
 ///
 /// \param  output_stream_object   The output stream object.
 ///
@@ -624,7 +627,8 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_WriterWriteMetadata(CziWriterOb
 /// \returns    An error-code indicating success or failure of the operation.
 EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_WriterClose(CziWriterObjectHandle writer_object);
 
-/// Release the specified writer object.
+/// Release the specified writer object. On successful release, the handle and all copies of its value
+/// are invalid and must not be used or released again.
 ///
 /// \param  writer_object Handle to the writer object that is to be released.
 ///
@@ -667,7 +671,8 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_SingleChannelTileAccessorCalcSi
 /// \returns    An error-code indicating success or failure of the operation.
 EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_SingleChannelTileAccessorGet(SingleChannelScalingTileAccessorObjectHandle accessor_object, const CoordinateInterop* coordinate, const IntRectInterop* roi, float zoom, const AccessorOptionsInterop* options, BitmapObjectHandle* bitmap_object);
 
-/// Release the specified accessor object.
+/// Release the specified accessor object. On successful release, the handle and all copies of its value
+/// are invalid and must not be used or released again.
 ///
 /// \param  accessor_object      The accessor object.
 ///
@@ -721,7 +726,8 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_CompositorDoMultiChannelComposi
 
 EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_DisplaySettingsGetChannelDisplaySettings(DisplaySettingsHandle display_settings_handle, int channel_id, ChannelDisplaySettingsHandle* channel_display_setting);
 
-/// Release the specified display settings object.
+/// Release the specified display settings object. On successful release, the handle and all copies of its value
+/// are invalid and must not be used or released again.
 ///
 /// \param  display_settings_handle      The display settings object.
 ///
@@ -734,7 +740,8 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_ReleaseDisplaySettings(DisplayS
 // ****************************************************************************************************
 // ChannelDisplaySettings functions begin here
 
-/// Release the specified channel-display settings object.
+/// Release the specified channel-display settings object. On successful release, the handle and all copies of its value
+/// are invalid and must not be used or released again.
 ///
 /// \param  channel_display_settings_handle      The channel-display settings object.
 ///

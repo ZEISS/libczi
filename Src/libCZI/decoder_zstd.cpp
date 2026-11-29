@@ -12,7 +12,9 @@
 #include "bitmapData.h"
 #include "libCZI_Utilities.h"
 #include "utilities.h"
+#include "libCZI_exceptions.h"
 #include <cstring>
+#include <limits>
 
 using namespace std;
 using namespace libCZI;
@@ -20,6 +22,57 @@ using namespace libCZI::detail;
 
 namespace
 {
+    /// Calculate the row-stride (in bytes) for a bitmap of the given pixel-type and width, and
+    /// validate the resulting bitmap geometry. This applies the same guards that the sibling
+    /// chunked-compression decoder already applies (see decoder_chunkedcompression.cpp:86-89,
+    /// :122-127 and :165-168), and which libCZI's encode path applies in
+    /// CheckSourceBitmapArgumentsAndThrow (compresscommon.cpp): reject zero dimensions, reject a
+    /// width * bytes-per-pixel product that would overflow size_t, and reject a stride that does
+    /// not fit into the uint32_t 'pitch' parameter of CStdBitmapData::Create. Without the last
+    /// check the 64-bit stride is silently narrowed to uint32_t, which yields a grossly undersized
+    /// allocation and a subsequent heap-buffer-overflow when the decompressed data is written.
+    ///
+    /// \param  pixel_type  The pixel type of the destination bitmap.
+    /// \param  width       The width of the destination bitmap.
+    /// \param  height      The height of the destination bitmap.
+    ///
+    /// \exception  LibCZICZIParseException  Thrown (with ErrorCode::CorruptedData) if the
+    ///                                      dimensions and pixel-type describe an invalid or
+    ///                                      out-of-range bitmap geometry.
+    ///
+    /// \returns    The validated row-stride in bytes, guaranteed to be in the range [1, UINT32_MAX].
+    size_t CalculateAndValidateStrideOrThrow(libCZI::PixelType pixel_type, uint32_t width, uint32_t height)
+    {
+        if (width == 0 || height == 0)
+        {
+            throw LibCZICZIParseException("width and height must be greater than zero.", LibCZICZIParseException::ErrorCode::CorruptedData);
+        }
+
+        // note: GetBytesPerPixel throws (an invalid_argument-exception) for an invalid pixel-type,
+        //       so bytes_per_pixel is guaranteed to be greater than zero from here on.
+        const size_t bytes_per_pixel = static_cast<size_t>(Utils::GetBytesPerPixel(pixel_type));
+        if (static_cast<size_t>(width) > (numeric_limits<size_t>::max)() / bytes_per_pixel)
+        {
+            throw LibCZICZIParseException("Invalid bitmap width/pixel type: size overflow.", LibCZICZIParseException::ErrorCode::CorruptedData);
+        }
+
+        const size_t stride = static_cast<size_t>(width) * bytes_per_pixel;
+
+        // The 'pitch' parameter of CStdBitmapData::Create is a uint32_t; a larger stride would be
+        // silently narrowed. Reject it here, matching decoder_chunkedcompression.cpp:165-168.
+        if (stride == 0 || stride > (numeric_limits<uint32_t>::max)())
+        {
+            throw LibCZICZIParseException("Invalid stride calculated from width and pixel type.", LibCZICZIParseException::ErrorCode::CorruptedData);
+        }
+
+        if (static_cast<size_t>(height) > (numeric_limits<size_t>::max)() / stride)
+        {
+            throw LibCZICZIParseException("Invalid bitmap height/stride: size overflow.", LibCZICZIParseException::ErrorCode::CorruptedData);
+        }
+
+        return stride;
+    }
+
     uint64_t GetZstdContentSizeOrThrow(const void* ptr_data, size_t size)
     {
         const auto zstd_frame_content_size = ZSTD_getFrameContentSize(ptr_data, size);
@@ -70,8 +123,8 @@ namespace
     /// \returns    The bitmap object containing the decoded data.
     shared_ptr<libCZI::IBitmapData> DecodeRequireCorrectSize(const void* ptr_data, size_t size, libCZI::PixelType pixel_type, uint32_t width, uint32_t height)
     {
-        // calculate the expected size of the uncompressed data
-        const size_t stride = width * static_cast<size_t>(Utils::GetBytesPerPixel(pixel_type));
+        // calculate (and validate) the row-stride and the expected size of the uncompressed data
+        const size_t stride = CalculateAndValidateStrideOrThrow(pixel_type, width, height);
         const size_t expected_size = height * stride;
         const auto zstd_frame_content_size = GetZstdContentSizeOrThrow(ptr_data, size);
         if (zstd_frame_content_size != expected_size)
@@ -106,7 +159,7 @@ namespace
     {
         // calculate the expected size of the uncompressed data
         const auto bytes_per_pel = Utils::GetBytesPerPixel(pixel_type);
-        size_t stride = width * static_cast<size_t>(bytes_per_pel);
+        size_t stride = CalculateAndValidateStrideOrThrow(pixel_type, width, height);
         size_t expected_size = height * stride;
         const auto zstd_frame_content_size = GetZstdContentSizeOrThrow(ptr_data, size);
         if (zstd_frame_content_size != expected_size)
@@ -149,8 +202,8 @@ namespace
     /// \returns    The bitmap object containing the decoded data.
     shared_ptr<libCZI::IBitmapData> DecodeAndHandleSizeMismatch(const void* ptr_data, size_t size, libCZI::PixelType pixel_type, uint32_t width, uint32_t height)
     {
-        // calculate the expected size of the uncompressed data
-        size_t stride = width * static_cast<size_t>(Utils::GetBytesPerPixel(pixel_type));
+        // calculate (and validate) the row-stride and the expected size of the uncompressed data
+        size_t stride = CalculateAndValidateStrideOrThrow(pixel_type, width, height);
         size_t expected_size = height * stride;
         const auto zstd_frame_content_size = GetZstdContentSizeOrThrow(ptr_data, size);
 
@@ -216,8 +269,7 @@ namespace
     shared_ptr<libCZI::IBitmapData> DecodeAndHiLoBytePackAndHandleSizeMismatch(const void* ptr_data, size_t size, libCZI::PixelType pixel_type, uint32_t width, uint32_t height)
     {
         // calculate the expected size of the uncompressed data
-        const auto bytes_per_pel = Utils::GetBytesPerPixel(pixel_type);
-        size_t stride = width * static_cast<size_t>(bytes_per_pel);
+        size_t stride = CalculateAndValidateStrideOrThrow(pixel_type, width, height);
         size_t expectedSize = height * stride;
         const auto zstd_frame_content_size = GetZstdContentSizeOrThrow(ptr_data, size);
 

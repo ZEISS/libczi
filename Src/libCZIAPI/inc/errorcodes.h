@@ -17,7 +17,8 @@ static constexpr LibCZIApiErrorCode LibCZIApi_ErrorCode_OK = 0;
 /// An invalid argument was supplied to the function.
 static constexpr LibCZIApiErrorCode LibCZIApi_ErrorCode_InvalidArgument = 1;
 
-/// An invalid handle was supplied to the function (i.e. a handle which is either a bogus value or a handle which has already been destroyed).
+/// The supplied handle did not pass the API's handle checks. This does not guarantee that arbitrary or
+/// previously released handles can be rejected safely.
 static constexpr LibCZIApiErrorCode LibCZIApi_ErrorCode_InvalidHandle = 2;
 
 /// The operation failed due to an out-of-memory condition.

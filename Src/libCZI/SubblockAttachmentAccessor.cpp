@@ -55,7 +55,10 @@ bool SubblockAttachmentAccessor::EnumerateChunksInChunkContainer(const std::func
         throw LibCZIException("Invalid attachment data in sub-block or no attachment present.");
     }
 
-    std::uint32_t offset = 0;
+    // 'offset' is deliberately 64-bit: every offset/size computation below must be evaluated in
+    // 64-bit arithmetic so that a file-supplied 'chunk_info.size' close to UINT32_MAX cannot make
+    // the bounds arithmetic wrap around before it is compared against 'size_attachment_data'.
+    std::uint64_t offset = 0;
     bool chunk_delivered = false;
 
     for (int index = 0;;)
@@ -75,10 +78,11 @@ bool SubblockAttachmentAccessor::EnumerateChunksInChunkContainer(const std::func
         // is sufficient data available?
         if (size_attachment_data < offset + 20 + chunk_info.size)
         {
-            throw LibCZIException("Corrupted chunk data.");
+            throw LibCZICZIParseException("Corrupted chunk data.", LibCZICZIParseException::ErrorCode::CorruptedData);
         }
 
-        chunk_info.offset = offset + 20;
+        // The check above guarantees offset + 20 <= size_attachment_data <= INT32_MAX, so the cast cannot truncate.
+        chunk_info.offset = static_cast<std::uint32_t>(offset + 20);
 
         chunk_delivered = true;
         const bool b = functor_enum(index, chunk_info);
@@ -87,7 +91,7 @@ bool SubblockAttachmentAccessor::EnumerateChunksInChunkContainer(const std::func
             break;
         }
 
-        offset += 20 + chunk_info.size;
+        offset += static_cast<std::uint64_t>(chunk_info.size) + 20;
 
         // if there are not at least 21 bytes left, we are done (note that we require at least 1 byte of payload!)
         if (size_attachment_data < offset + 21)

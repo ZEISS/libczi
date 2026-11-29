@@ -6,9 +6,11 @@
 #include "inc_libCZI.h"
 #include "MemInputOutputStream.h"
 #include "MemOutputStream.h"
+#include "testczidata.h"
 #include "utils.h"
 #include <array>
 #include <thread>
+#include <vector>
 
 using namespace libCZI;
 using namespace std;
@@ -771,7 +773,8 @@ TEST(CziReader, ReaderException)
         std::error_code code;
     public:
         CTestStreamImp(std::string exceptionText, std::error_code code) :exceptionText(std::move(exceptionText)), code(code)
-        {}
+        {
+        }
 
         void Read(std::uint64_t offset, void* pv, std::uint64_t size, std::uint64_t* ptrBytesRead) override
         {
@@ -1852,14 +1855,189 @@ TEST(CziReader, CreateBitmapFromSubBlockDataUncompressedTooShortDisableResolutio
     // act/assert
     EXPECT_THROW(
         CreateBitmapFromSubBlockData(
-            sub_block_info.GetCompressionMode(),
-            raw_data.get(),
-            data_size,
-            sub_block_info.pixelType,
-            sub_block_info.physicalSize.w,
-            sub_block_info.physicalSize.h,
-            &options),
+        sub_block_info.GetCompressionMode(),
+        raw_data.get(),
+        data_size,
+        sub_block_info.pixelType,
+        sub_block_info.physicalSize.w,
+        sub_block_info.physicalSize.h,
+        &options),
         logic_error);
+}
+
+// Reject a row size that cannot fit the bitmap's uint32_t stride field. Bgr48 uses six
+// bytes per pixel, so width 715827883 requires 4294967298 bytes per row. A 32-bit
+// multiplication would wrap this to 2, allowing the small payload below to pass the
+// data-size check and produce a bitmap whose width exceeds its backing storage.
+// Subsequent pixel operations, such as checksum calculation, could then access data
+// beyond that buffer. Validation must reject the dimensions with CorruptedData before
+// allocation or copying; the test needs only a small payload and does not access pixels.
+TEST(CziReader, CreateBitmapFromSubBlockDataUncompressedRejectsStrideExceedingUint32)
+{
+    // arrange
+    const uint32_t width = 715827883u;   // 715827883 * 6 (Bgr48) == 4294967298 > UINT32_MAX
+    const uint32_t height = 1u;
+    static const uint8_t dummy_payload[] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+
+    // act/assert
+    EXPECT_THROW(
+        CreateBitmapFromSubBlockData(
+        CompressionMode::UnCompressed,
+        dummy_payload,
+        sizeof(dummy_payload),
+        PixelType::Bgr48,
+        width,
+        height),
+        LibCZICZIParseException);
+
+    // additionally verify the specific error-code reported by the guard.
+    bool threw_corrupted_data = false;
+    try
+    {
+        CreateBitmapFromSubBlockData(
+            CompressionMode::UnCompressed,
+            dummy_payload,
+            sizeof(dummy_payload),
+            PixelType::Bgr48,
+            width,
+            height);
+    }
+    catch (const LibCZICZIParseException& exception)
+    {
+        threw_corrupted_data = (exception.GetErrorCode() == LibCZICZIParseException::ErrorCode::CorruptedData);
+    }
+
+    EXPECT_TRUE(threw_corrupted_data) << "Expected LibCZICZIParseException with ErrorCode::CorruptedData for the oversized stride.";
+}
+
+// Zero width or height must be rejected as corrupted data before calculating the
+// data size or copying pixels, consistently with the compressed bitmap paths.
+TEST(CziReader, CreateBitmapFromSubBlockDataUncompressedRejectsZeroDimensions)
+{
+    static const uint8_t dummy_payload[] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+
+    EXPECT_THROW(
+        CreateBitmapFromSubBlockData(
+        CompressionMode::UnCompressed, dummy_payload, sizeof(dummy_payload), PixelType::Gray8, 0, 16),
+        LibCZICZIParseException);
+    EXPECT_THROW(
+        CreateBitmapFromSubBlockData(
+        CompressionMode::UnCompressed, dummy_payload, sizeof(dummy_payload), PixelType::Gray8, 16, 0),
+        LibCZICZIParseException);
+}
+
+namespace
+{
+    class UncompressedGeometrySubBlock : public ISubBlock
+    {
+    public:
+        SubBlockInfo info{};
+        shared_ptr<array<uint8_t, 8>> bytes = make_shared<array<uint8_t, 8>>(
+            array<uint8_t, 8>{{1, 2, 3, 4, 5, 6, 7, 8}});
+        size_t data_size;
+
+        UncompressedGeometrySubBlock(PixelType type, uint32_t width, uint32_t height, size_t size = 8)
+            : data_size(size)
+        {
+            info.compressionModeRaw = 0;
+            info.pixelType = type;
+            info.physicalSize = IntSize{ width, height };
+        }
+
+        const SubBlockInfo& GetSubBlockInfo() const override { return info; }
+        shared_ptr<const void> GetRawData(MemBlkType, size_t* size) const override
+        {
+            if (size != nullptr) *size = data_size;
+            return shared_ptr<const void>(bytes, bytes->data());
+        }
+        void DangerousGetRawData(MemBlkType, const void*& ptr, size_t& size) const override
+        {
+            ptr = bytes->data();
+            size = data_size;
+        }
+        shared_ptr<IBitmapData> CreateBitmap(const CreateBitmapOptions* options = nullptr) override
+        {
+            return libCZI::CreateBitmapFromSubBlock(this, options);
+        }
+    };
+}
+
+TEST(CziReader, UncompressedInvalidGeometryAcrossEntryPoints)
+{
+    struct Geometry { uint32_t width; uint32_t height; };
+    vector<Geometry> geometries{ {715827883u, 1u}, {0u, 16u}, {16u, 0u} };
+    if (sizeof(size_t) == 4) geometries.push_back({ 65536u, 65536u });
+    for (const auto& geometry : geometries)
+    {
+        SCOPED_TRACE(geometry.width);
+        SCOPED_TRACE(geometry.height);
+        UncompressedGeometrySubBlock block(PixelType::Bgr48, geometry.width, geometry.height);
+        for (bool handle_mismatch : {false, true})
+        {
+            SCOPED_TRACE(handle_mismatch);
+            CreateBitmapOptions options;
+            options.handle_uncompressed_data_size_mismatch = handle_mismatch;
+            for (bool from_sub_block : {false, true})
+            {
+                SCOPED_TRACE(from_sub_block);
+                try
+                {
+                    if (from_sub_block) block.CreateBitmap(&options);
+                    else CreateBitmapFromSubBlockData(CompressionMode::UnCompressed,
+                        block.bytes->data(), block.data_size, block.info.pixelType,
+                        geometry.width, geometry.height, &options);
+                    FAIL() << "Invalid geometry was accepted";
+                }
+                catch (const LibCZICZIParseException& error)
+                {
+                    EXPECT_EQ(error.GetErrorCode(), LibCZICZIParseException::ErrorCode::CorruptedData);
+                }
+            }
+        }
+    }
+}
+
+TEST(CziReader, UncompressedSmallBitmapAcrossEntryPoints)
+{
+    for (size_t size : {4u, 6u, 8u})
+    {
+        SCOPED_TRACE(size);
+        UncompressedGeometrySubBlock block(PixelType::Gray8, 3, 2, size);
+        for (bool handle_mismatch : {false, true})
+        {
+            SCOPED_TRACE(handle_mismatch);
+            CreateBitmapOptions options;
+            options.handle_uncompressed_data_size_mismatch = handle_mismatch;
+            for (bool from_sub_block : {false, true})
+            {
+                SCOPED_TRACE(from_sub_block);
+                auto decode = [&]()
+                    {
+                        return from_sub_block ? block.CreateBitmap(&options) :
+                            CreateBitmapFromSubBlockData(CompressionMode::UnCompressed,
+                                block.bytes->data(), size, PixelType::Gray8, 3, 2, &options);
+                    };
+                if (size < 6 && !handle_mismatch)
+                {
+                    EXPECT_THROW(decode(), logic_error);
+                    continue;
+                }
+
+                auto bitmap = decode();
+                ASSERT_TRUE(bitmap);
+                EXPECT_EQ(bitmap->GetWidth(), 3u);
+                EXPECT_EQ(bitmap->GetHeight(), 2u);
+                const ScopedBitmapLockerSP lock(bitmap);
+                const auto bytes = static_cast<const uint8_t*>(lock.ptrDataRoi);
+                for (size_t y = 0; y < 2; ++y)
+                    for (size_t x = 0; x < 3; ++x)
+                    {
+                        const auto index = y * 3 + x;
+                        EXPECT_EQ(bytes[y * lock.stride + x], index < size ? index + 1 : 0);
+                    }
+            }
+        }
+    }
 }
 
 TEST(CziReader, CreateBitmapFromSubBlockDataZstd0TooSmallEnableResolutionAndCheckZeroFill)
@@ -1912,6 +2090,58 @@ TEST(CziReader, CreateBitmapFromSubBlockDataZstd0TooSmallEnableResolutionAndChec
             EXPECT_EQ(bitmap_pointer[x], 0);
         }
     }
+}
+
+TEST(CziReader, ReadSubBlockWithNegativeDimensionCountIsRejectedCleanly)
+{
+    // Verifies that a sub-block with a negative DimensionCount is rejected.
+    // The value is read as a signed 32-bit integer. If it bypasses the upper-bound
+    // check and is used to calculate the byte count for a read into the fixed-size
+    // stack buffer 'subBlckSegment', conversion to size_t can produce a count that
+    // exceeds the buffer.
+    //
+    // The test uses a malformed binary fixture stored with the test data and
+    // exercises the reader through its public API. Opening the file should succeed;
+    // reading the malformed sub-block should throw LibCZICZIParseException with the
+    // CorruptedData error code.
+
+    // CreateStreamFromMemory expects a shared_ptr, but this fixture has static
+    // storage duration and must not be deleted. The no-op deleter leaves its
+    // lifetime independent of the shared_ptr.
+    auto buffer = shared_ptr<const void>(TestCziData::czi_with_negative_dimension_count, [](const void*) {});
+    auto stream = CreateStreamFromMemory(buffer, 3712);
+
+    // act: opening the reader on the untrusted bytes must succeed - the
+    // vulnerable code is reached only per sub-block, in ReadSubBlock.
+    auto reader = CreateCZIReader();
+    ASSERT_NO_THROW(reader->Open(stream));
+
+    vector<int> sub_block_indices;
+    reader->EnumerateSubBlocks([&](int index, const SubBlockInfo&) -> bool
+        {
+            sub_block_indices.push_back(index);
+            return true;
+        });
+    ASSERT_FALSE(sub_block_indices.empty()) << "fixture is expected to declare at least one sub-block";
+
+    // assert: reading the malformed sub-block(s) is rejected with the typed
+    // parse exception, and never crashes / corrupts the stack.
+    bool rejected_with_parse_exception = false;
+    for (const int index : sub_block_indices)
+    {
+        try
+        {
+            reader->ReadSubBlock(index);
+        }
+        catch (const LibCZICZIParseException& exception)
+        {
+            EXPECT_EQ(exception.GetErrorCode(), LibCZICZIParseException::ErrorCode::CorruptedData);
+            rejected_with_parse_exception = true;
+        }
+    }
+
+    EXPECT_TRUE(rejected_with_parse_exception)
+        << "expected the negative-DimensionCount sub-block to be rejected with a LibCZICZIParseException";
 }
 
 #if LIBCZI_EXPERIMENTAL_CHUNKED_COMPRESSION_AVAILABLE
