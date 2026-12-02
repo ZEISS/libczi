@@ -61,7 +61,7 @@ bool SubblockAttachmentAccessor::EnumerateChunksInChunkContainer(const std::func
     std::uint64_t offset = 0;
     bool chunk_delivered = false;
 
-    for (int index = 0;;)
+    for (int index = 0;;++index)
     {
         ChunkInfo chunk_info;
 
