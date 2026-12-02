@@ -325,16 +325,16 @@ namespace
             {
                 return retVal;
             }
-        }
 
-        // is "chunk type 1" next?
-        if (*(ptrData + 1) == 1)
-        {
-            // yes, so now the LSB gives the information about "hiLoByteUnpackPreprocessing"
-            retVal.hiLoByteUnpackPreprocessing = ((*(ptrData + 2)) & 1) == 1;
+            // is "chunk type 1" next?
+            if (*(ptrData + 1) == 1)
+            {
+                // yes, so now the LSB gives the information about "hiLoByteUnpackPreprocessing"
+                retVal.hiLoByteUnpackPreprocessing = ((*(ptrData + 2)) & 1) == 1;
 
-            retVal.headerSize = 3;
-            return retVal;
+                retVal.headerSize = 3;
+                return retVal;
+            }
         }
 
         // we currently don't have any other chunk-type, so we fall through to "error return"
