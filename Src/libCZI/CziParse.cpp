@@ -10,7 +10,33 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <new>
 #include "Site.h"
+
+namespace
+{
+    /// Allocates a buffer of the requested size with malloc.
+    /// A request that does not fit in size_t, or a failed allocation of a non-zero size, is reported as out-of-memory.
+    ///
+    /// \param  size    The number of bytes to allocate.
+    /// \returns    The allocated buffer. May be null if \p size is zero.
+    void* AllocateOrThrow(std::uint64_t size)
+    {
+        if (size > static_cast<std::uint64_t>((std::numeric_limits<std::size_t>::max)()))
+        {
+            throw std::bad_alloc();
+        }
+
+        void* const buffer = malloc(static_cast<std::size_t>(size));
+        if (buffer == nullptr && size != 0)
+        {
+            throw std::bad_alloc();
+        }
+
+        return buffer;
+    }
+}
 
 using namespace std;
 using namespace libCZI;
@@ -117,7 +143,7 @@ using namespace libCZI::detail;
     }
 
     // now read the used-size from stream
-    std::unique_ptr<void, decltype(free)*> pBuffer(malloc((size_t)subBlkDirSize), free);
+    std::unique_ptr<void, decltype(free)*> pBuffer(AllocateOrThrow(subBlkDirSize), free);
     try
     {
         str->Read(offset + sizeof(subBlckDirSegment), pBuffer.get(), subBlkDirSize, &bytesRead);
@@ -211,7 +237,7 @@ using namespace libCZI::detail;
     {
         // now read the AttachmentEntries
         const uint64_t attachmentEntriesSize = static_cast<uint64_t>(attachmentDirSegment.data.EntryCount) * sizeof(AttachmentEntryA1);
-        unique_ptr<AttachmentEntryA1, decltype(free)*> pBuffer(static_cast<AttachmentEntryA1*>(malloc((size_t)attachmentEntriesSize)), free);
+        unique_ptr<AttachmentEntryA1, decltype(free)*> pBuffer(static_cast<AttachmentEntryA1*>(AllocateOrThrow(attachmentEntriesSize)), free);
 
         // now read the attachment-entries
         try

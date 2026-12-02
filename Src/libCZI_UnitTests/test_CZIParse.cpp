@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -148,6 +149,18 @@ namespace
         return buffer;
     }
 
+    /// Builds a sub-block directory header with the given UsedSize and no directory payload.
+    /// AllocatedSize is set to the same value. The size is accepted as an unsigned quantity, so a
+    /// negative value is a request for a huge buffer.
+    std::vector<std::uint8_t> CreateSubBlockDirectoryHeaderWithUsedSize(std::int64_t used_size)
+    {
+        std::vector<std::uint8_t> buffer(sizeof(SubBlockDirectorySegment), 0);
+        std::memcpy(buffer.data(), CCZIParse::SUBBLKDIRMAGIC, 16);
+        StoreLittleEndianInt64(buffer.data() + 16, used_size);
+        StoreLittleEndianInt64(buffer.data() + 24, used_size);
+        return buffer;
+    }
+
     void ExpectDirectoryDimensionCountRejected(std::int32_t dimension_count)
     {
         const auto buffer = CreateSubBlockDirectoryWithDimensionCount(dimension_count);
@@ -209,6 +222,23 @@ TEST(CZIParse, ParseSubblockDirectoryWithZeroDimensionCountIsAccepted)
         parse_options,
         nullptr));
     EXPECT_EQ(delivered_count, 1);
+}
+
+TEST(CZIParse, ParseSubblockDirectoryWithUnallocatableUsedSizeThrowsBadAlloc)
+{
+    const auto buffer = CreateSubBlockDirectoryHeaderWithUsedSize(-1);
+    CMemInputOutputStream stream(buffer.data(), buffer.size());
+
+    CCZIParse::SubblockDirectoryParseOptions parse_options;
+    parse_options.SetLaxParsing();
+    EXPECT_THROW(
+        CCZIParse::ReadSubBlockDirectory(
+            &stream,
+            0,
+            [](const CCziSubBlockDirectoryBase::SubBlkEntry&) {},
+            parse_options,
+            nullptr),
+        std::bad_alloc);
 }
 
 namespace
