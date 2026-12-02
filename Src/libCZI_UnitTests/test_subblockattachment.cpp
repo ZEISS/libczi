@@ -427,3 +427,57 @@ TEST(SubBlockAttachment, EnumerateMultipleChunksUsesCumulativeOffsetTest)
     EXPECT_EQ(attachment[chunks[1].offset + 1], 0xD2);
     EXPECT_EQ(attachment[chunks[1].offset + 2], 0xD3);
 }
+
+TEST(SubBlockAttachment, MaskStrideFollowingOddSizedChunkIsReadable)
+{
+    // A one-byte preceding chunk leaves the mask stride at attachment offset 53, which is not
+    // 4-byte aligned. Reading it through a uint32_t* is undefined and can fault on
+    // alignment-sensitive platforms.
+    const string xml_string =
+        "<METADATA>\n"
+        "  <AttachmentSchema>\n"
+        "    <DataFormat>CHUNKCONTAINER</DataFormat>\n"
+        "  </AttachmentSchema>\n"
+        "</METADATA>";
+    const vector<uint8_t> metadata(xml_string.begin(), xml_string.end());
+
+    const vector<uint8_t> attachment{
+        // Preceding chunk: 20-byte header + 1-byte payload.
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+        1, 0, 0, 0,
+        0xA5,
+
+        // Valid-pixel-mask chunk. Payload is the 12-byte header, a 4-byte stride and one data byte.
+        0x67, 0xea, 0xe3, 0xcb, 0xfc, 0x5b, 0x2b, 0x49, 0xA1, 0x6A, 0xEC, 0xE3, 0x78, 0x03, 0x14, 0x48,
+        17, 0, 0, 0,
+        8, 0, 0, 0, // width
+        1, 0, 0, 0, // height
+        0, 0, 0, 0, // uncompressed bitonal bitmap
+        1, 0, 0, 0, // stride, at offset 53
+        0xFF,
+    };
+    ASSERT_EQ(attachment.size(), 58u);
+    ASSERT_NE(53u % alignof(std::uint32_t), 0u);
+
+    const auto mock_sub_block = make_shared<MockSubBlockOnlyAttachment>();
+    mock_sub_block->SetBuffer(ISubBlock::MemBlkType::Metadata, metadata);
+    mock_sub_block->SetBuffer(ISubBlock::MemBlkType::Attachment, attachment);
+
+    const auto sub_block_metadata = CreateSubBlockMetadataFromSubBlock(mock_sub_block.get());
+    ASSERT_NE(sub_block_metadata, nullptr);
+
+    const auto accessor = CreateSubBlockAttachmentAccessor(mock_sub_block, sub_block_metadata);
+    const auto mask_info = accessor->GetValidPixelMaskAsUncompressedBitonalBitmap();
+
+    EXPECT_EQ(mask_info.width, 8u);
+    EXPECT_EQ(mask_info.height, 1u);
+    EXPECT_EQ(mask_info.stride, 1u);
+    ASSERT_EQ(mask_info.size_data, 1u);
+    ASSERT_NE(mask_info.data, nullptr);
+    EXPECT_EQ(static_cast<const uint8_t*>(mask_info.data.get())[0], 0xFF);
+
+    const auto mask_bitmap = accessor->CreateBitonalBitmapFromMaskInfo();
+    ASSERT_NE(mask_bitmap, nullptr);
+    EXPECT_EQ(mask_bitmap->GetSize().w, 8);
+    EXPECT_EQ(mask_bitmap->GetSize().h, 1);
+}

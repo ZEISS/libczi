@@ -4,6 +4,7 @@
 
 #include "SubblockAttachmentAccessor.h"
 #include "libCZI.h"
+#include "libCZI_Config_Internal.h"
 #include "stdAllocator.h"
 #include "utilities.h"
 #include "bitmapData.h"
@@ -177,7 +178,12 @@ libCZI::SubBlockAttachmentMaskInfoGeneral SubblockAttachmentAccessor::GetValidPi
         throw LibCZIException("Invalid uncompressed bitonal bitmap pixel mask ");
     }
 
+    // The stride may follow an odd-sized preceding chunk, so it is not necessarily aligned.
+#if LIBCZI_SIGBUS_ON_UNALIGNEDINTEGERS
+    memcpy(&mask_info_uncompressed_bitonal_bitmap.stride, mask_info_general.data.get(), sizeof(mask_info_uncompressed_bitonal_bitmap.stride));
+#else
     mask_info_uncompressed_bitonal_bitmap.stride = *reinterpret_cast<const std::uint32_t*>(static_cast<const uint8_t*>(mask_info_general.data.get()));
+#endif
     Utilities::ConvertUint32ToHostByteOrder(&mask_info_uncompressed_bitonal_bitmap.stride);
     mask_info_uncompressed_bitonal_bitmap.size_data = mask_info_general.size_data - sizeof(uint32_t);
     if (mask_info_uncompressed_bitonal_bitmap.size_data > 0)
