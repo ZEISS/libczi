@@ -5,10 +5,31 @@
 #include "libCZI.h"
 #include "CziParse.h"
 #include "CziStructs.h"
+#include "libCZI_Config_Internal.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include "Site.h"
+
+namespace
+{
+    /// Reads an int64 value. The pointed-to value is not required to be 8-byte aligned.
+    /// When an unaligned load would fault, the value is copied with memcpy; otherwise it is loaded directly.
+    ///
+    /// \param  source  Pointer to the int64 value to read. Must not be null.
+    /// \returns    The value read from \p source.
+    std::int64_t ReadPackedInt64(const std::int64_t* source)
+    {
+#if LIBCZI_SIGBUS_ON_UNALIGNEDINTEGERS
+        std::int64_t value;
+        memcpy(&value, source, sizeof(value));
+        return value;
+#else
+        return *source;
+#endif
+    }
+}
 
 using namespace std;
 using namespace libCZI;
@@ -239,7 +260,7 @@ using namespace libCZI::detail;
                 continue;
             }
 
-            ae.FilePosition = pSrc->FilePosition;
+            ae.FilePosition = ReadPackedInt64(&pSrc->FilePosition);
             ae.ContentGuid = pSrc->ContentGuid;
             memcpy(&ae.ContentFileType[0], &pSrc->ContentFileType[0], sizeof(AttachmentEntryA1::ContentFileType));
             memcpy(&ae.Name[0], &pSrc->Name[0], sizeof(AttachmentEntryA1::Name));
@@ -546,6 +567,7 @@ using namespace libCZI::detail;
 {
     CCziSubBlockDirectory::SubBlkEntry entry;
     entry.Invalidate();
+    const std::int64_t file_position = ReadPackedInt64(&subBlkDirDV->FilePosition);
 
     bool x_was_given = false;
     bool y_was_given = false;
@@ -573,7 +595,7 @@ using namespace libCZI::detail;
                 {
                     // In this case we can immediately throw an exception (i.e. this options requires that the size of M is 1 for all subblocks).
                     stringstream string_stream;
-                    string_stream << "Size for dimension 'M' is expected to be 1, but found " << subBlkDirDV->DimensionEntries[i].Size << " (file-offset:" << subBlkDirDV->FilePosition << ").";
+                    string_stream << "Size for dimension 'M' is expected to be 1, but found " << subBlkDirDV->DimensionEntries[i].Size << " (file-offset:" << file_position << ").";
                     throw LibCZICZIParseException(string_stream.str().c_str(), LibCZICZIParseException::ErrorCode::NonConformingSubBlockDimensionEntry);
                 }
                 else
@@ -600,7 +622,7 @@ using namespace libCZI::detail;
                     string_stream
                         << "Physical size for dimension '" << Utils::DimensionToChar(dim)
                         << "' is expected to be 1, but found " << physicalSize
-                        << " (file-offset:" << subBlkDirDV->FilePosition << ").";
+                        << " (file-offset:" << file_position << ").";
                     throw LibCZICZIParseException(string_stream.str().c_str(), LibCZICZIParseException::ErrorCode::NonConformingSubBlockDimensionEntry);
                 }
             }
@@ -608,7 +630,7 @@ using namespace libCZI::detail;
             if (options.GetDimensionOtherThanMMustHaveSizeOne() && subBlkDirDV->DimensionEntries[i].Size != 1)
             {
                 stringstream string_stream;
-                string_stream << "Size for dimension '" << Utils::DimensionToChar(dim) << "' is expected to be 1, but found " << subBlkDirDV->DimensionEntries[i].Size << " (file-offset:" << subBlkDirDV->FilePosition << ").";
+                string_stream << "Size for dimension '" << Utils::DimensionToChar(dim) << "' is expected to be 1, but found " << subBlkDirDV->DimensionEntries[i].Size << " (file-offset:" << file_position << ").";
                 throw LibCZICZIParseException(string_stream.str().c_str(), LibCZICZIParseException::ErrorCode::NonConformingSubBlockDimensionEntry);
             }
         }
@@ -631,7 +653,7 @@ using namespace libCZI::detail;
             string_stream << "'X' and 'Y'";
         }
 
-        string_stream << " (file-offset:" << subBlkDirDV->FilePosition << ").";
+        string_stream << " (file-offset:" << file_position << ").";
         throw LibCZICZIParseException(string_stream.str().c_str(), LibCZICZIParseException::ErrorCode::NonConformingSubBlockDimensionEntry);
     }
 
@@ -644,12 +666,12 @@ using namespace libCZI::detail;
         {
             // this is not a pyramid-subblock, so we throw the exception
             stringstream string_stream;
-            string_stream << "Size for dimension 'M' for non-pyramid-subblock is expected to be 1, but found " << size_of_m_in_case_it_was_not_1 << " (file-offset:" << subBlkDirDV->FilePosition << ").";
+            string_stream << "Size for dimension 'M' for non-pyramid-subblock is expected to be 1, but found " << size_of_m_in_case_it_was_not_1 << " (file-offset:" << file_position << ").";
             throw LibCZICZIParseException(string_stream.str().c_str(), LibCZICZIParseException::ErrorCode::NonConformingSubBlockDimensionEntry);
         }
     }
 
-    entry.FilePosition = subBlkDirDV->FilePosition;
+    entry.FilePosition = file_position;
     entry.PixelType = subBlkDirDV->PixelType;
     entry.Compression = subBlkDirDV->Compression;
     entry.pyramid_type_from_spare = subBlkDirDV->_spare[0];
