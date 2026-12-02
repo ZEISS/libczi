@@ -227,6 +227,37 @@ TEST(SubBlockAttachment, ChunkSizeUint32WraparoundIsRejectedTest)
     EXPECT_FALSE(functor_called);
 }
 
+TEST(SubBlockAttachment, TruncatedValidPixelMaskHeaderIsRejected)
+{
+    // A declared payload shorter than the 12-byte mask header (width, height, representation)
+    // must be rejected before those fields are read. The attachment ends at the declared
+    // payload, so reading the header without this check would run past the buffer and the
+    // subsequent size subtraction would underflow.
+    string xml_string =
+        "<METADATA>\n"
+        "  <AttachmentSchema>\n"
+        "    <DataFormat>CHUNKCONTAINER</DataFormat>\n"
+        "  </AttachmentSchema>\n"
+        "</METADATA>";
+    const vector<uint8_t> metadata(xml_string.begin(), xml_string.end());
+
+    const auto mockSubBlock = make_shared<MockSubBlockOnlyAttachment>();
+    mockSubBlock->SetBuffer(libCZI::ISubBlock::MemBlkType::Metadata, metadata);
+    mockSubBlock->SetBuffer(libCZI::ISubBlock::MemBlkType::Attachment,
+        {
+            0x67, 0xea, 0xe3, 0xcb, 0xfc, 0x5b, 0x2b, 0x49, 0xA1, 0x6A, 0xEC, 0xE3, 0x78, 0x03, 0x14, 0x48,
+            4, 0, 0, 0, // declared payload size, less than the 12-byte header
+            1, 2, 3, 4  // four payload bytes; the attachment ends here
+        });
+
+    const auto sub_block_metadata = CreateSubBlockMetadataFromSubBlock(mockSubBlock.get());
+    ASSERT_NE(sub_block_metadata, nullptr);
+
+    const auto sub_block_metadata_accessor = CreateSubBlockAttachmentAccessor(mockSubBlock, sub_block_metadata);
+    EXPECT_THROW(sub_block_metadata_accessor->GetValidPixelMaskFromChunkContainer(), LibCZIException);
+    EXPECT_THROW(sub_block_metadata_accessor->CreateBitonalBitmapFromMaskInfo(), LibCZIException);
+}
+
 TEST(SubBlockAttachment, GetValidPixelMaskFromChunkContainerScenario1Test)
 {
     string xml_string =

@@ -112,7 +112,7 @@ libCZI::SubBlockAttachmentMaskInfoGeneral SubblockAttachmentAccessor::GetValidPi
         throw LibCZIException("Subblock does not have a chunk container.");
     }
 
-    ChunkInfo chunk_info_valid_pixel_mask;
+    ChunkInfo chunk_info_valid_pixel_mask{};
     this->EnumerateChunksInChunkContainer(
         [&chunk_info_valid_pixel_mask](int /*index*/, const ChunkInfo& info)
         {
@@ -125,8 +125,25 @@ libCZI::SubBlockAttachmentMaskInfoGeneral SubblockAttachmentAccessor::GetValidPi
             return true; // continue enumeration
         });
 
+    // The mask payload starts with width, height and representation type. Reject a missing or
+    // short chunk before those fields are read, so a truncated header cannot underflow
+    // 'size_data' or be read past the attachment.
+    constexpr std::uint32_t kValidPixelMaskHeaderSize = 3 * sizeof(std::uint32_t);
+    if (chunk_info_valid_pixel_mask.guid != kGuidValidPixelMask ||
+        chunk_info_valid_pixel_mask.size < kValidPixelMaskHeaderSize)
+    {
+        throw LibCZIException("Valid pixel mask chunk is missing or truncated.");
+    }
+
     SubBlockAttachmentMaskInfoGeneral mask_info_general;
-    shared_ptr<const void> spData = this->sub_block_->GetRawData(ISubBlock::MemBlkType::Attachment, nullptr);
+    size_t attachment_size = 0;
+    shared_ptr<const void> spData = this->sub_block_->GetRawData(ISubBlock::MemBlkType::Attachment, &attachment_size);
+    const std::uint64_t header_end = static_cast<std::uint64_t>(chunk_info_valid_pixel_mask.offset) + kValidPixelMaskHeaderSize;
+    if (spData == nullptr || header_end > attachment_size)
+    {
+        throw LibCZIException("Valid pixel mask chunk header extends past the attachment.");
+    }
+
     memcpy(&mask_info_general.width, static_cast<const uint8_t*>(spData.get()) + chunk_info_valid_pixel_mask.offset, sizeof(mask_info_general.width));
     Utilities::ConvertUint32ToHostByteOrder(&mask_info_general.width);
     memcpy(&mask_info_general.height, static_cast<const uint8_t*>(spData.get()) + chunk_info_valid_pixel_mask.offset + sizeof(uint32_t), sizeof(mask_info_general.height));
@@ -135,7 +152,7 @@ libCZI::SubBlockAttachmentMaskInfoGeneral SubblockAttachmentAccessor::GetValidPi
     Utilities::ConvertUint32ToHostByteOrder(&mask_info_general.type_of_representation);
 
     // create an aliasing shared_ptr that points to the correct offset
-    mask_info_general.size_data = chunk_info_valid_pixel_mask.size - (3 * sizeof(uint32_t));
+    mask_info_general.size_data = chunk_info_valid_pixel_mask.size - kValidPixelMaskHeaderSize;
     if (mask_info_general.size_data > 0)
     {
         mask_info_general.data = shared_ptr<const void>(spData, static_cast<const uint8_t*>(spData.get()) + chunk_info_valid_pixel_mask.offset + 3 * sizeof(uint32_t));

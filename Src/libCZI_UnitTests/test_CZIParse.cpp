@@ -5,6 +5,12 @@
 #include "include_gtest.h"
 #include "MemInputOutputStream.h"
 #include "../libCZI/CziParse.h"
+#include "../libCZI/CziStructs.h"
+
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
 
 using namespace libCZI;
 using namespace libCZI::detail;
@@ -96,6 +102,113 @@ TEST(CZIParse, ParseSubblockDirectoryWithSubblockWithoutXAndExpectException)
     // ...but, with strict parsing, we expect an exception
     parse_options.SetStrictParsing();
     EXPECT_THROW(CCZIParse::ReadSubBlockDirectory(memory_stream.get(), file_header_segment_data.GetSubBlockDirectoryPosition(), parse_options), LibCZICZIParseException);
+}
+
+namespace
+{
+    void StoreLittleEndianInt32(std::uint8_t* destination, std::int32_t value)
+    {
+        const auto unsigned_value = static_cast<std::uint32_t>(value);
+        destination[0] = static_cast<std::uint8_t>(unsigned_value & 0xffu);
+        destination[1] = static_cast<std::uint8_t>((unsigned_value >> 8) & 0xffu);
+        destination[2] = static_cast<std::uint8_t>((unsigned_value >> 16) & 0xffu);
+        destination[3] = static_cast<std::uint8_t>((unsigned_value >> 24) & 0xffu);
+    }
+
+    void StoreLittleEndianInt64(std::uint8_t* destination, std::int64_t value)
+    {
+        const auto unsigned_value = static_cast<std::uint64_t>(value);
+        for (int byte_index = 0; byte_index < 8; ++byte_index)
+        {
+            destination[byte_index] = static_cast<std::uint8_t>((unsigned_value >> (8 * byte_index)) & 0xffu);
+        }
+    }
+
+    /// Builds a sub-block directory whose only DV entry has the given DimensionCount and no
+    /// dimension-entry bytes after the fixed header. A missing range check would therefore have
+    /// to read those entries (and fail with "data too small", or overflow the stack buffer)
+    /// before an entry could be delivered.
+    std::vector<std::uint8_t> CreateSubBlockDirectoryWithDimensionCount(std::int32_t dimension_count)
+    {
+        static_assert(sizeof(SubBlockDirectorySegment) == SIZE_SEGMENTHEADER + SIZE_SUBBLOCKDIRECTORY_DATA, "unexpected directory segment size");
+        static_assert(SIZE_SUBBLOCKDIRECTORYENTRY_DV_FIXEDPART == 32, "unexpected DV fixed-part size");
+
+        const std::int64_t used_size = static_cast<std::int64_t>(sizeof(SubBlockDirectorySegmentData) + SIZE_SUBBLOCKDIRECTORYENTRY_DV_FIXEDPART);
+        std::vector<std::uint8_t> buffer(sizeof(SubBlockDirectorySegment) + SIZE_SUBBLOCKDIRECTORYENTRY_DV_FIXEDPART, 0);
+
+        std::memcpy(buffer.data(), CCZIParse::SUBBLKDIRMAGIC, 16);
+        StoreLittleEndianInt64(buffer.data() + 16, used_size);
+        StoreLittleEndianInt64(buffer.data() + 24, used_size);
+        StoreLittleEndianInt32(buffer.data() + sizeof(SegmentHeader), 1);
+
+        std::uint8_t* entry = buffer.data() + sizeof(SubBlockDirectorySegment);
+        entry[0] = 'D';
+        entry[1] = 'V';
+        StoreLittleEndianInt32(entry + SIZE_SUBBLOCKDIRECTORYENTRY_DV_FIXEDPART - static_cast<int>(sizeof(dimension_count)), dimension_count);
+        return buffer;
+    }
+
+    void ExpectDirectoryDimensionCountRejected(std::int32_t dimension_count)
+    {
+        const auto buffer = CreateSubBlockDirectoryWithDimensionCount(dimension_count);
+        CMemInputOutputStream stream(buffer.data(), buffer.size());
+
+        bool entry_delivered = false;
+        CCZIParse::SubblockDirectoryParseOptions parse_options;
+        parse_options.SetLaxParsing();
+
+        try
+        {
+            CCZIParse::ReadSubBlockDirectory(
+                &stream,
+                0,
+                [&](const CCziSubBlockDirectoryBase::SubBlkEntry&)
+                {
+                    entry_delivered = true;
+                },
+                parse_options,
+                nullptr);
+            FAIL() << "expected an invalid DimensionCount to be rejected";
+        }
+        catch (const LibCZICZIParseException& exception)
+        {
+            EXPECT_EQ(exception.GetErrorCode(), LibCZICZIParseException::ErrorCode::CorruptedData);
+            const std::string message = exception.what();
+            EXPECT_NE(message.find("DimensionCount"), std::string::npos) << message;
+        }
+
+        EXPECT_FALSE(entry_delivered);
+    }
+}
+
+TEST(CZIParse, ParseSubblockDirectoryWithNegativeDimensionCountIsRejectedBeforeEntriesAreRead)
+{
+    ExpectDirectoryDimensionCountRejected(-1);
+}
+
+TEST(CZIParse, ParseSubblockDirectoryWithDimensionCountAboveMaxIsRejectedBeforeEntriesAreRead)
+{
+    ExpectDirectoryDimensionCountRejected(MAXDIMENSIONS + 1);
+}
+
+TEST(CZIParse, ParseSubblockDirectoryWithZeroDimensionCountIsAccepted)
+{
+    const auto buffer = CreateSubBlockDirectoryWithDimensionCount(0);
+    CMemInputOutputStream stream(buffer.data(), buffer.size());
+
+    int delivered_count = 0;
+    CCZIParse::SubblockDirectoryParseOptions parse_options;
+    parse_options.SetLaxParsing();
+    EXPECT_NO_THROW(CCZIParse::ReadSubBlockDirectory(
+        &stream,
+        0,
+        [&](const CCziSubBlockDirectoryBase::SubBlkEntry&)
+        {
+            ++delivered_count;
+        },
+        parse_options,
+        nullptr));
+    EXPECT_EQ(delivered_count, 1);
 }
 
 namespace
