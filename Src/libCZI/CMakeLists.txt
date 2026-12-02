@@ -296,7 +296,7 @@ else()
   FetchContent_Declare(
     zstd
     GIT_REPOSITORY https://github.com/facebook/zstd.git
-    GIT_TAG "v1.5.7"
+    GIT_TAG "v1.6.0"
   )
 
   message(STATUS "Fetching zstd...")
@@ -305,9 +305,10 @@ else()
   set(ZSTD_BUILD_TESTS     OFF CACHE BOOL "" FORCE)
   set(ZSTD_BUILD_CONTRIB   OFF CACHE BOOL "" FORCE)
 
+  # v1.6.0's root CMakeLists.txt already adds build/cmake. A second
+  # add_subdirectory into ${zstd_BINARY_DIR} would fail because FetchContent
+  # has claimed that binary directory.
   FetchContent_MakeAvailable(zstd)
-
-  add_subdirectory(${zstd_SOURCE_DIR}/build/cmake ${zstd_BINARY_DIR})
 endif()
 
 # libCZI uses the TurboJPEG API (turbojpeg.h). The bundled build is static.
