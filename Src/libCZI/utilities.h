@@ -167,6 +167,17 @@ namespace libCZI
             ///
             /// \returns    True if the specified string is found; false otherwise.
             static bool ContainsToken(const char* input, const char* token);
+
+            /// Calculates minimal stride for a bitmap with the specified width, height and pixel type,
+            /// and validates that the calculated stride is within valid bounds. If the calculated stride (or the image extent)
+            /// is invalid, an exception is thrown.
+            ///
+            /// \param 	pixel_type  The pixel type.
+            /// \param 	width       The width in pixels.
+            /// \param 	height      The height in pixels.
+            ///
+            /// \returns    The calculated and validate minimal stride, guaranteed to be in the range [1, UINT32_MAX].
+            static std::uint32_t CalculateAndValidateMinimalStrideOrThrow(libCZI::PixelType pixel_type, uint32_t width, uint32_t height);
         };
 
         /// Utility class for converting between packed 16-bit pixel data and the LoHiByte encoding.

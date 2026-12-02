@@ -4,6 +4,7 @@
 
 #include "utilities.h"
 #include "libCZI_Config_Internal.h"
+#include "libCZI_exceptions.h"
 #include <locale>
 #include <codecvt>
 #include <sstream>
@@ -615,6 +616,38 @@ bool Utilities::ContainsToken(const char* input, const char* token)
     }
 
     return false;
+}
+
+std::uint32_t Utilities::CalculateAndValidateMinimalStrideOrThrow(libCZI::PixelType pixel_type, std::uint32_t width, std::uint32_t height)
+{
+    if (width == 0 || height == 0)
+    {
+        throw libCZI::LibCZICZIParseException("width and height must be greater than zero.", libCZI::LibCZICZIParseException::ErrorCode::CorruptedData);
+    }
+
+    // note: GetBytesPerPixel throws (an invalid_argument-exception) for an invalid pixel-type,
+    //       so bytes_per_pixel is guaranteed to be greater than zero from here on.
+    const size_t bytes_per_pixel = libCZI::Utils::GetBytesPerPixel(pixel_type);
+    if (static_cast<size_t>(width) > (numeric_limits<size_t>::max)() / bytes_per_pixel)
+    {
+        throw libCZI::LibCZICZIParseException("Invalid bitmap width/pixel type: size overflow.", libCZI::LibCZICZIParseException::ErrorCode::CorruptedData);
+    }
+
+    const size_t stride = static_cast<size_t>(width) * bytes_per_pixel;
+
+    // The 'pitch' parameter of CStdBitmapData::Create is a uint32_t; a larger stride would be
+    // silently narrowed. Reject it here, matching decoder_chunkedcompression.cpp:165-168.
+    if (stride == 0 || stride > (numeric_limits<uint32_t>::max)())
+    {
+        throw libCZI::LibCZICZIParseException("Invalid stride calculated from width and pixel type.", libCZI::LibCZICZIParseException::ErrorCode::CorruptedData);
+    }
+
+    if (static_cast<size_t>(height) > (numeric_limits<size_t>::max)() / stride)
+    {
+        throw libCZI::LibCZICZIParseException("Invalid bitmap height/stride: size overflow.", libCZI::LibCZICZIParseException::ErrorCode::CorruptedData);
+    }
+
+    return static_cast<std::uint32_t>(stride);
 }
 
 //-----------------------------------------------------------------------------
