@@ -118,7 +118,11 @@ void SubBlockCache::PruneByMemoryUsageAndElementCount(std::uint64_t max_memory_u
     }
 
     const IntSize size = mask->GetSize();
-    return static_cast<uint64_t>((size.w + 7) / 8) * size.h;
+
+    // ceil(width / 8) without wrapping when width is near UINT32_MAX
+    const std::uint64_t stride = static_cast<std::uint64_t>(size.w / 8 + (size.w % 8 != 0));
+
+    return stride * size.h;
 }
 
 /*static*/std::uint64_t SubBlockCache::CalculateSizeInBytes(const libCZI::IBitmapData* bitmap, const libCZI::IBitonalBitmapData* mask)
