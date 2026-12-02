@@ -334,3 +334,65 @@ TEST(SubBlockAttachment, CreateBitonalBitmapFromMaskInfoScenario1Test)
     ASSERT_EQ(mask_bitonal_bitmap->GetSize().w, 3);
     ASSERT_EQ(mask_bitonal_bitmap->GetSize().h, 2);
 }
+
+TEST(SubBlockAttachment, EnumerateMultipleChunksUsesCumulativeOffsetTest)
+{
+    const string xml_string =
+        "<METADATA>\n"
+        "  <AttachmentSchema>\n"
+        "    <DataFormat>CHUNKCONTAINER</DataFormat>\n"
+        "  </AttachmentSchema>\n"
+        "</METADATA>";
+    const vector<uint8_t> metadata(xml_string.begin(), xml_string.end());
+
+    // Chunk 1: 20-byte header + 1-byte payload.
+    // Chunk 2: 20-byte header + 3-byte payload.
+    const vector<uint8_t> attachment{
+        // First chunk GUID
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+        // First chunk payload size and payload
+        1, 0, 0, 0,
+        0xA5,
+
+        // Second chunk GUID
+        0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,
+        0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30,
+        // Second chunk payload size and payload
+        3, 0, 0, 0,
+        0xD1, 0xD2, 0xD3,
+    };
+
+    auto mock_sub_block = make_shared<MockSubBlockOnlyAttachment>();
+    mock_sub_block->SetBuffer(ISubBlock::MemBlkType::Metadata, metadata);
+    mock_sub_block->SetBuffer(ISubBlock::MemBlkType::Attachment, attachment);
+
+    const auto sub_block_metadata = CreateSubBlockMetadataFromSubBlock(mock_sub_block.get());
+    ASSERT_NE(sub_block_metadata, nullptr);
+
+    const auto accessor = CreateSubBlockAttachmentAccessor(mock_sub_block, sub_block_metadata);
+    vector<ISubBlockAttachmentAccessor::ChunkInfo> chunks;
+
+    EXPECT_NO_THROW(accessor->EnumerateChunksInChunkContainer(
+        [&chunks](int /*index*/, const ISubBlockAttachmentAccessor::ChunkInfo& info)
+        {
+            chunks.push_back(info);
+            return true;
+        }));
+
+    ASSERT_EQ(chunks.size(), 2);
+
+    EXPECT_EQ(chunks[0].size, 1u);
+    EXPECT_EQ(chunks[0].offset, 20u);
+
+    const GUID expected_second_guid{
+        0x24232221, 0x2625, 0x2827,
+        { 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30 }
+    };
+    EXPECT_EQ(chunks[1].guid, expected_second_guid);
+    EXPECT_EQ(chunks[1].size, 3u);
+    EXPECT_EQ(chunks[1].offset, 41u);
+    ASSERT_LE(chunks[1].offset + chunks[1].size, attachment.size());
+    EXPECT_EQ(attachment[chunks[1].offset], 0xD1);
+    EXPECT_EQ(attachment[chunks[1].offset + 1], 0xD2);
+    EXPECT_EQ(attachment[chunks[1].offset + 2], 0xD3);
+}

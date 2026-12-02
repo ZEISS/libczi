@@ -98,6 +98,8 @@ bool SubblockAttachmentAccessor::EnumerateChunksInChunkContainer(const std::func
         {
             break;
         }
+
+        attachment_data += chunk_info.size; // pointer is already past the 20-byte header
     }
 
     return chunk_delivered;
