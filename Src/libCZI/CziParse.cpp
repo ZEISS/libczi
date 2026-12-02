@@ -5,31 +5,12 @@
 #include "libCZI.h"
 #include "CziParse.h"
 #include "CziStructs.h"
-#include "libCZI_Config_Internal.h"
+#include "utilities.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include "Site.h"
-
-namespace
-{
-    /// Reads an int64 value. The pointed-to value is not required to be 8-byte aligned.
-    /// When an unaligned load would fault, the value is copied with memcpy; otherwise it is loaded directly.
-    ///
-    /// \param  source  Pointer to the int64 value to read. Must not be null.
-    /// \returns    The value read from \p source.
-    std::int64_t ReadPackedInt64(const std::int64_t* source)
-    {
-#if LIBCZI_SIGBUS_ON_UNALIGNEDINTEGERS
-        std::int64_t value;
-        memcpy(&value, source, sizeof(value));
-        return value;
-#else
-        return *source;
-#endif
-    }
-}
 
 using namespace std;
 using namespace libCZI;
@@ -260,7 +241,7 @@ using namespace libCZI::detail;
                 continue;
             }
 
-            ae.FilePosition = ReadPackedInt64(&pSrc->FilePosition);
+            ae.FilePosition = Utilities::ReadUnalignedInt64(&pSrc->FilePosition);
             ae.ContentGuid = pSrc->ContentGuid;
             memcpy(&ae.ContentFileType[0], &pSrc->ContentFileType[0], sizeof(AttachmentEntryA1::ContentFileType));
             memcpy(&ae.Name[0], &pSrc->Name[0], sizeof(AttachmentEntryA1::Name));
@@ -567,7 +548,7 @@ using namespace libCZI::detail;
 {
     CCziSubBlockDirectory::SubBlkEntry entry;
     entry.Invalidate();
-    const std::int64_t file_position = ReadPackedInt64(&subBlkDirDV->FilePosition);
+    const std::int64_t file_position = Utilities::ReadUnalignedInt64(&subBlkDirDV->FilePosition);
 
     bool x_was_given = false;
     bool y_was_given = false;
