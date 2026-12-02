@@ -162,7 +162,7 @@ namespace libCZI
             {
 #if LIBCZI_SIGBUS_ON_UNALIGNEDINTEGERS
                 std::int64_t value;
-                memcpy(&value, source, sizeof(value));
+                std::memcpy(&value, source, sizeof(value));
                 return value;
 #else
                 return *source;
