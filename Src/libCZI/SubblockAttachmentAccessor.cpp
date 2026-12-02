@@ -4,6 +4,7 @@
 
 #include "SubblockAttachmentAccessor.h"
 #include "libCZI.h"
+#include "libCZI_Config_Internal.h"
 #include "stdAllocator.h"
 #include "utilities.h"
 #include "bitmapData.h"
@@ -55,10 +56,13 @@ bool SubblockAttachmentAccessor::EnumerateChunksInChunkContainer(const std::func
         throw LibCZIException("Invalid attachment data in sub-block or no attachment present.");
     }
 
-    std::uint32_t offset = 0;
+    // 'offset' is deliberately 64-bit: every offset/size computation below must be evaluated in
+    // 64-bit arithmetic so that a file-supplied 'chunk_info.size' close to UINT32_MAX cannot make
+    // the bounds arithmetic wrap around before it is compared against 'size_attachment_data'.
+    std::uint64_t offset = 0;
     bool chunk_delivered = false;
 
-    for (int index = 0;;)
+    for (int index = 0;;++index)
     {
         ChunkInfo chunk_info;
 
@@ -75,10 +79,11 @@ bool SubblockAttachmentAccessor::EnumerateChunksInChunkContainer(const std::func
         // is sufficient data available?
         if (size_attachment_data < offset + 20 + chunk_info.size)
         {
-            throw LibCZIException("Corrupted chunk data.");
+            throw LibCZICZIParseException("Corrupted chunk data.", LibCZICZIParseException::ErrorCode::CorruptedData);
         }
 
-        chunk_info.offset = offset + 20;
+        // The check above guarantees offset + 20 <= size_attachment_data <= INT32_MAX, so the cast cannot truncate.
+        chunk_info.offset = static_cast<std::uint32_t>(offset + 20);
 
         chunk_delivered = true;
         const bool b = functor_enum(index, chunk_info);
@@ -87,13 +92,15 @@ bool SubblockAttachmentAccessor::EnumerateChunksInChunkContainer(const std::func
             break;
         }
 
-        offset += 20 + chunk_info.size;
+        offset += static_cast<std::uint64_t>(chunk_info.size) + 20;
 
         // if there are not at least 21 bytes left, we are done (note that we require at least 1 byte of payload!)
         if (size_attachment_data < offset + 21)
         {
             break;
         }
+
+        attachment_data += chunk_info.size; // pointer is already past the 20-byte header
     }
 
     return chunk_delivered;
@@ -106,7 +113,7 @@ libCZI::SubBlockAttachmentMaskInfoGeneral SubblockAttachmentAccessor::GetValidPi
         throw LibCZIException("Subblock does not have a chunk container.");
     }
 
-    ChunkInfo chunk_info_valid_pixel_mask;
+    ChunkInfo chunk_info_valid_pixel_mask{};
     this->EnumerateChunksInChunkContainer(
         [&chunk_info_valid_pixel_mask](int /*index*/, const ChunkInfo& info)
         {
@@ -119,8 +126,25 @@ libCZI::SubBlockAttachmentMaskInfoGeneral SubblockAttachmentAccessor::GetValidPi
             return true; // continue enumeration
         });
 
+    // The mask payload starts with width, height and representation type. Reject a missing or
+    // short chunk before those fields are read, so a truncated header cannot underflow
+    // 'size_data' or be read past the attachment.
+    constexpr std::uint32_t kValidPixelMaskHeaderSize = 3 * sizeof(std::uint32_t);
+    if (chunk_info_valid_pixel_mask.guid != kGuidValidPixelMask ||
+        chunk_info_valid_pixel_mask.size < kValidPixelMaskHeaderSize)
+    {
+        throw LibCZIException("Valid pixel mask chunk is missing or truncated.");
+    }
+
     SubBlockAttachmentMaskInfoGeneral mask_info_general;
-    shared_ptr<const void> spData = this->sub_block_->GetRawData(ISubBlock::MemBlkType::Attachment, nullptr);
+    size_t attachment_size = 0;
+    shared_ptr<const void> spData = this->sub_block_->GetRawData(ISubBlock::MemBlkType::Attachment, &attachment_size);
+    const std::uint64_t header_end = static_cast<std::uint64_t>(chunk_info_valid_pixel_mask.offset) + kValidPixelMaskHeaderSize;
+    if (spData == nullptr || header_end > attachment_size)
+    {
+        throw LibCZIException("Valid pixel mask chunk header extends past the attachment.");
+    }
+
     memcpy(&mask_info_general.width, static_cast<const uint8_t*>(spData.get()) + chunk_info_valid_pixel_mask.offset, sizeof(mask_info_general.width));
     Utilities::ConvertUint32ToHostByteOrder(&mask_info_general.width);
     memcpy(&mask_info_general.height, static_cast<const uint8_t*>(spData.get()) + chunk_info_valid_pixel_mask.offset + sizeof(uint32_t), sizeof(mask_info_general.height));
@@ -129,7 +153,7 @@ libCZI::SubBlockAttachmentMaskInfoGeneral SubblockAttachmentAccessor::GetValidPi
     Utilities::ConvertUint32ToHostByteOrder(&mask_info_general.type_of_representation);
 
     // create an aliasing shared_ptr that points to the correct offset
-    mask_info_general.size_data = chunk_info_valid_pixel_mask.size - (3 * sizeof(uint32_t));
+    mask_info_general.size_data = chunk_info_valid_pixel_mask.size - kValidPixelMaskHeaderSize;
     if (mask_info_general.size_data > 0)
     {
         mask_info_general.data = shared_ptr<const void>(spData, static_cast<const uint8_t*>(spData.get()) + chunk_info_valid_pixel_mask.offset + 3 * sizeof(uint32_t));
@@ -154,7 +178,12 @@ libCZI::SubBlockAttachmentMaskInfoGeneral SubblockAttachmentAccessor::GetValidPi
         throw LibCZIException("Invalid uncompressed bitonal bitmap pixel mask ");
     }
 
+    // The stride may follow an odd-sized preceding chunk, so it is not necessarily aligned.
+#if LIBCZI_SIGBUS_ON_UNALIGNEDINTEGERS
+    memcpy(&mask_info_uncompressed_bitonal_bitmap.stride, mask_info_general.data.get(), sizeof(mask_info_uncompressed_bitonal_bitmap.stride));
+#else
     mask_info_uncompressed_bitonal_bitmap.stride = *reinterpret_cast<const std::uint32_t*>(static_cast<const uint8_t*>(mask_info_general.data.get()));
+#endif
     Utilities::ConvertUint32ToHostByteOrder(&mask_info_uncompressed_bitonal_bitmap.stride);
     mask_info_uncompressed_bitonal_bitmap.size_data = mask_info_general.size_data - sizeof(uint32_t);
     if (mask_info_uncompressed_bitonal_bitmap.size_data > 0)

@@ -103,8 +103,8 @@ namespace libCZI
     /// a valid pixel mask.
     struct SubBlockAttachmentMaskInfoGeneral
     {
-        std::uint32_t width;	///< The width of the mask in pixels.
-        std::uint32_t height;   ///< The height of the mask in pixels.
+        std::uint32_t width;                    ///< The width of the mask in pixels.
+        std::uint32_t height;                   ///< The height of the mask in pixels.
         std::uint32_t type_of_representation;   ///< The type of representation of the mask data (in the blob given by 'data' below).
                                                 ///< Currently, the only defined type is: 
                                                 ///< 0 : uncompressed bitonal bitmap.

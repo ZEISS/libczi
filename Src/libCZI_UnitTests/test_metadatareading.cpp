@@ -8,6 +8,9 @@
 #include "utils.h"
 #include <codecvt>
 #include <locale>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 using namespace libCZI;
 using namespace std;
@@ -888,4 +891,164 @@ TEST(MetadataReading, AccessNodeWithNonExistingPathAndExpectError)
 
     node = md->GetChildNodeReadonly("ImageDocument/Metadata/XYZ/abc/DEF/kij/lmn[1]");
     EXPECT_FALSE(node) << "not expecting to find this node.";
+}
+
+namespace
+{
+    // A minimal IMetadataSegment that serves a caller-provided XML string verbatim.
+    // This lets an individual conversion be exercised with exact element text - in
+    // particular, numeric values that carry trailing whitespace.
+    class InlineXmlMetadataSegment : public IMetadataSegment
+    {
+    private:
+        std::string xmlData;
+    public:
+        explicit InlineXmlMetadataSegment(std::string xml) : xmlData(std::move(xml)) {}
+
+        std::shared_ptr<const void> GetRawData(MemBlkType type, size_t* ptrSize) override
+        {
+            (void)type;
+            (void)ptrSize;
+            throw std::logic_error("Function not implemented.");
+        }
+
+        void DangerousGetRawData(MemBlkType type, const void*& ptr, size_t& size) const override
+        {
+            switch (type)
+            {
+            case XmlMetadata:
+                ptr = this->xmlData.c_str();
+                size = this->xmlData.length();
+                break;
+            case Attachment:
+                ptr = nullptr;
+                size = 0;
+                break;
+            default:
+                throw std::logic_error("illegal value for type");
+            }
+        }
+    };
+}
+
+TEST(MetadataReading, NumericValueWithTrailingWhitespaceIsParsed)
+{
+    // A numeric element whose text carries trailing whitespace - a trailing space,
+    // or a newline plus indent as produced by ordinary pretty-printed XML - must
+    // still parse to its value. The whitespace after the number is insignificant.
+    const char* xml =
+        "<?xml version=\"1.0\"?>"
+        "<ImageDocument><Metadata><Information><Image>"
+        "<SizeX>42 </SizeX>"
+        "<AcquisitionDuration>1234.5\n  </AcquisitionDuration>"
+        "</Image></Information></Metadata></ImageDocument>";
+
+    auto mockMdSegment = make_shared<InlineXmlMetadataSegment>(xml);
+    auto md = CreateMetaFromMetadataSegment(mockMdSegment.get());
+
+    ASSERT_TRUE(md->IsXmlValid()) << "Expected valid XML.";
+
+    // trailing space after an integer
+    auto node = md->GetChildNodeReadonly("ImageDocument/Metadata/Information/Image/SizeX");
+    ASSERT_TRUE(!!node) << "this node should exists";
+
+    int32_t intValue;
+    bool b = node->TryGetValueAsInt32(&intValue);
+    EXPECT_TRUE(b && intValue == 42) << "expected the integer to parse despite the trailing space";
+
+    // trailing newline and indent after a floating-point value
+    node = md->GetChildNodeReadonly("ImageDocument/Metadata/Information/Image/AcquisitionDuration");
+    ASSERT_TRUE(!!node) << "this node should exists";
+
+    double doubleValue;
+    b = node->TryGetValueAsDouble(&doubleValue);
+    ASSERT_TRUE(b) << "expected the double to parse despite the trailing whitespace";
+    EXPECT_DOUBLE_EQ(doubleValue, 1234.5) << "not the expected information";
+}
+
+TEST(MetadataReading, TrailingNonWhitespaceStillDoesNotParse)
+{
+    // Genuine trailing non-whitespace must still be rejected - skipping trailing
+    // whitespace must not turn into accepting arbitrary trailing characters.
+    const char* xml =
+        "<?xml version=\"1.0\"?>"
+        "<ImageDocument><Metadata><Information><Image>"
+        "<SizeX>42abc</SizeX>"
+        "</Image></Information></Metadata></ImageDocument>";
+
+    auto mockMdSegment = make_shared<InlineXmlMetadataSegment>(xml);
+    auto md = CreateMetaFromMetadataSegment(mockMdSegment.get());
+
+    ASSERT_TRUE(md->IsXmlValid()) << "Expected valid XML.";
+
+    auto node = md->GetChildNodeReadonly("ImageDocument/Metadata/Information/Image/SizeX");
+    ASSERT_TRUE(!!node) << "this node should exists";
+
+    int32_t intValue;
+    bool b = node->TryGetValueAsInt32(&intValue);
+    EXPECT_FALSE(b) << "trailing non-whitespace must not parse as an integer";
+}
+
+TEST(MetadataReading, NumericTrailingWhitespaceAcrossAllAccessors)
+{
+    for (const char* value : { "42", "42 ", "42\t", "42\r\n  ", " 42 \t", "42abc", "42 abc", "42\tabc" })
+    {
+        SCOPED_TRACE(value);
+        const bool expectedSuccess = std::string(value).find("abc") == std::string::npos;
+        auto segment = make_shared<InlineXmlMetadataSegment>(
+            std::string("<ImageDocument><Value>") + value + "</Value></ImageDocument>");
+        auto metadata = CreateMetaFromMetadataSegment(segment.get());
+        ASSERT_TRUE(metadata->IsXmlValid());
+        auto node = metadata->GetChildNodeReadonly("ImageDocument/Value");
+        ASSERT_TRUE(node);
+
+        double d = 7;
+        float f = 7;
+        int32_t i32 = 7;
+        uint32_t u32 = 7;
+        int64_t i64 = 7;
+        uint64_t u64 = 7;
+        EXPECT_EQ(node->TryGetValueAsDouble(&d), expectedSuccess);
+        EXPECT_EQ(node->TryGetValueAsFloat(&f), expectedSuccess);
+        EXPECT_EQ(node->TryGetValueAsInt32(&i32), expectedSuccess);
+        EXPECT_EQ(node->TryGetValueAsUInt32(&u32), expectedSuccess);
+        EXPECT_EQ(node->TryGetValueAsInt64(&i64), expectedSuccess);
+        EXPECT_EQ(node->TryGetValueAsUInt64(&u64), expectedSuccess);
+        const int expectedValue = expectedSuccess ? 42 : 7;
+        EXPECT_DOUBLE_EQ(d, expectedValue);
+        EXPECT_FLOAT_EQ(f, expectedValue);
+        EXPECT_EQ(i32, expectedValue);
+        EXPECT_EQ(u32, expectedValue);
+        EXPECT_EQ(i64, expectedValue);
+        EXPECT_EQ(u64, expectedValue);
+    }
+}
+
+TEST(MetadataReading, WhitespaceOnlyFloatingPointValuesAreRejected)
+{
+    for (const auto& value : {
+        std::make_pair(" ", "&#32;"),
+        std::make_pair("\t", "&#9;"),
+        std::make_pair("\r\n  ", "&#13;&#10;&#32;&#32;") })
+    {
+        SCOPED_TRACE(value.second);
+        // Character references preserve whitespace-only PCDATA for the conversion test.
+        auto segment = make_shared<InlineXmlMetadataSegment>(
+            std::string("<ImageDocument><Value>") + value.second + "</Value></ImageDocument>");
+        auto metadata = CreateMetaFromMetadataSegment(segment.get());
+        ASSERT_TRUE(metadata->IsXmlValid());
+        auto node = metadata->GetChildNodeReadonly("ImageDocument/Value");
+        ASSERT_TRUE(node);
+
+        std::wstring text;
+        ASSERT_TRUE(node->TryGetValue(&text));
+        ASSERT_EQ(text, std::wstring(value.first, value.first + std::strlen(value.first)));
+
+        double double_value = 7.5;
+        float float_value = 7.5f;
+        EXPECT_FALSE(node->TryGetValueAsDouble(&double_value));
+        EXPECT_DOUBLE_EQ(double_value, 7.5);
+        EXPECT_FALSE(node->TryGetValueAsFloat(&float_value));
+        EXPECT_FLOAT_EQ(float_value, 7.5f);
+    }
 }

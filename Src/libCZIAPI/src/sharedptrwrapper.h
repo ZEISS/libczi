@@ -4,11 +4,21 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <utility>
 #include <libCZI.h>
 
+// The handle type tags. In the flat C ABI a handle is just an integer, and the
+// magic value stored in the wrapper is the only type tag the ABI has (see
+// IsValid() below). For live wrapper storage, distinct non-zero tags allow a
+// getter/release function to reject a handle of the wrong kind.
+// Two identical tags let a handle of one kind validate as another and be
+// dispatched through the wrong vtable. These tags do not make checking an
+// arbitrary or released handle safe: IsValid() reads the wrapper storage, which
+// must still be alive. Invalidating a wrapper before deletion does not make later
+// reads safe.
 constexpr uint32_t kMagicInvalid = 0;
 constexpr uint32_t kMagicICziReader = 0x48EE87D2u;
 constexpr uint32_t kMagicISubBlock = 0x27AD4774u;
@@ -19,17 +29,67 @@ constexpr uint32_t kMagicIAttachment = 0x3A4A3D7Au;
 constexpr uint32_t kMagicIOutputStream = 0x8020FAA3u;
 constexpr uint32_t kMagicICziWriter = 0xF8384829u;
 constexpr uint32_t kMagicISingleChannelScalingTileAccessor = 0xE34C94D7u;
-constexpr uint32_t kMagicICziMultiDimensionDocumentInfo = 0x3A4A3D7Au;
+constexpr uint32_t kMagicICziMultiDimensionDocumentInfo = 0xFD2990A6u;
 constexpr uint32_t kMagicIDisplaySettings = 0xE67C5A4Cu;
 constexpr uint32_t kMagicIChannelDisplaySetting = 0x88265932u;
 
-// In this file we define a generic template class that can be used to wrap a shared pointer to an object.
-// This is used to provide a handle to an object, and we use a magic value to check if the handle is still valid.
+namespace handle_magic_detail
+{
+    // All 12 handle type tags. kMagicInvalid is deliberately excluded: it is the
+    // sentinel a wrapper is set to on destruction, and every type tag must differ
+    // from it (checked below).
+    constexpr uint32_t kAllHandleMagics[] = {
+        kMagicICziReader,
+        kMagicISubBlock,
+        kMagicIStream,
+        kMagicIBitmapData,
+        kMagicIMetadataSegment,
+        kMagicIAttachment,
+        kMagicIOutputStream,
+        kMagicICziWriter,
+        kMagicISingleChannelScalingTileAccessor,
+        kMagicICziMultiDimensionDocumentInfo,
+        kMagicIDisplaySettings,
+        kMagicIChannelDisplaySetting,
+    };
 
-/// This class is used to represent a shared pointer, or this is what the handles we are providing are pointing to. This class
-/// contains a magic value, which is used to check if the handle is still valid. When the handle is created, the magic value
-/// is set to a specific value. When the handle is destroyed, the magic value is set to 0. If the magic value is not the
-/// expected value, the handle is invalid.
+    constexpr std::size_t kHandleMagicCount = sizeof(kAllHandleMagics) / sizeof(kAllHandleMagics[0]);
+
+    // Returns true if every handle magic is non-zero and no two are equal.
+    constexpr bool AllHandleMagicsAreDistinctAndNonZero()
+    {
+        for (std::size_t i = 0; i < kHandleMagicCount; ++i)
+        {
+            if (kAllHandleMagics[i] == kMagicInvalid)
+            {
+                return false;
+            }
+
+            for (std::size_t j = i + 1; j < kHandleMagicCount; ++j)
+            {
+                if (kAllHandleMagics[i] == kAllHandleMagics[j])
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+}  // namespace handle_magic_detail
+
+// Compile-time check that each handle type has a distinct, non-zero magic value.
+static_assert(
+    handle_magic_detail::AllHandleMagicsAreDistinctAndNonZero(),
+    "Handle magic constants must be pairwise distinct and non-zero.");
+
+// In this file we define generic wrappers used to provide handles to objects.
+// The magic value is a limited type/consistency check, not a safe liveness test
+// for arbitrary or released handles.
+
+/// This class wraps a shared pointer used by an API handle. Its magic value is a limited type/consistency check only:
+/// checking it reads this wrapper's storage, which must still be alive. It does not establish that an arbitrary or
+/// released handle is safe to inspect.
 /// We use template specialization to set the magic value for each type of object, and we need to use some template magic
 /// to make this work. We use partial template specialization to set the magic value for each type of object. 
 ///
@@ -45,10 +105,10 @@ struct SharedPtrWrapperBase
         this->Invalidate();
     }
 
-    /// Query if this object is valid. This checks if the magic value is the expected value. If this is not the case,
-    /// this means that either the value has been invalided, or that the pointer is bogus.
+    /// Compare the stored magic value with the expected type tag. This reads wrapper storage and is not a safe
+    /// validity test for arbitrary or released handles.
     ///
-    /// \returns    True if valid, false if not.
+    /// \returns    True if this live wrapper's tag matches; false otherwise.
     [[nodiscard]] bool IsValid() const { return this->magic_ == MagicValueN; }
 
     /// Invalidates the magic value. This is used when the handle is destroyed.
@@ -58,10 +118,9 @@ struct SharedPtrWrapperBase
     std::shared_ptr<ClassT> shared_ptr_;
 };
 
-/// This class is used to represent a pointer (to an object), or this is what the handles we are providing is pointing to. This class
-/// contains a magic value, which is used to check if the handle is still valid. When the handle is created, the magic value
-/// is set to a specific value. When the handle is destroyed, the magic value is set to 0. If the magic value is not the
-/// expected value, the handle is invalid.
+/// This class wraps a pointer used by an API handle. Its magic value is a limited type/consistency check only:
+/// checking it reads this wrapper's storage, which must still be alive. It does not establish that an arbitrary or
+/// released handle is safe to inspect.
 /// We use template specialization to set the magic value for each type of object, and we need to use some template magic
 /// to make this work. We use partial template specialization to set the magic value for each type of object. 
 /// Note that the pointer is deleted when the handle is destroyed, so there is a transfer of ownership of the pointer/object.
@@ -80,10 +139,10 @@ struct PtrWrapperBase
         this->ptr_ = nullptr;
     }
 
-    /// Query if this object is valid. This checks if the magic value is the expected value. If this is not the case,
-    /// this means that either the value has been invalided, or that the pointer is bogus.
+    /// Compare the stored magic value with the expected type tag. This reads wrapper storage and is not a safe
+    /// validity test for arbitrary or released handles.
     ///
-    /// \returns    True if valid, false if not.
+    /// \returns    True if this live wrapper's tag matches; false otherwise.
     [[nodiscard]] bool IsValid() const { return this->magic_ == MagicValueN; }
 
     /// Invalidates the magic value. This is used when the handle is destroyed.

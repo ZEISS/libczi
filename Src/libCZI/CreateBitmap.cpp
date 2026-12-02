@@ -5,14 +5,18 @@
 #include "bitmapData.h"
 #include "Site.h"
 #include "libCZI.h"
+#include "utilities.h"
+#include "libCZI_exceptions.h"
 #include "BitmapOperations.h"
 #include "libCZI_Config_Internal.h"
 #include "CziSubBlock.h"
 #include "decoder_chunkedcompression.h"
 
 #include "decoder_zstd.h"
-#include <stdexcept>
+
+#include <limits>
 #include <string>
+#include <stdexcept>
 
 using namespace libCZI;
 using namespace libCZI::detail;
@@ -151,7 +155,7 @@ namespace
             std::uint32_t height,
             bool handle_zstd_data_size_mismatch)
     {
-        auto dec = GetRequiredDecoder(ImageDecoderType::ZStd0, "Zstd0");
+        auto dec = GetRequiredDecoder(ImageDecoderType::ZStd0, "ZStd0");
         return dec->Decode(
                         pv,
                         size,
@@ -177,7 +181,7 @@ namespace
             std::uint32_t height,
             bool handle_zstd_data_size_mismatch)
     {
-        auto dec = GetRequiredDecoder(ImageDecoderType::ZStd1, "Zstd1");
+        auto dec = GetRequiredDecoder(ImageDecoderType::ZStd1, "ZStd1");
         return dec->Decode(
                         pv,
                         size,
@@ -203,8 +207,9 @@ namespace
                                             std::uint32_t height,
                                             bool handle_uncompressed_data_size_mismatch)
     {
-        // The stride with an uncompressed bitmap in CZI is exactly the line-size.
-        const std::uint32_t source_stride = width * CziUtils::GetBytesPerPel(pixelType);
+        // Uncompressed source rows have no padding. Validate their stride and total size
+        // before allocating a destination bitmap or copying pixels.
+        const std::uint32_t source_stride = Utilities::CalculateAndValidateMinimalStrideOrThrow(pixelType, width, height);
         const size_t expected_size = static_cast<size_t>(source_stride) * height;
 
         if (expected_size <= size)
@@ -273,8 +278,9 @@ namespace
     {
         const auto& sub_block_info = subBlk->GetSubBlockInfo();
 
-        // The stride with an uncompressed bitmap in CZI is exactly the line-size.
-        const std::uint32_t stride = sub_block_info.physicalSize.w * CziUtils::GetBytesPerPel(sub_block_info.pixelType);
+        // Uncompressed source rows have no padding. Validate their stride and total size
+        // before exposing the source buffer through a bitmap descriptor or copying its pixels.
+        const std::uint32_t stride = Utilities::CalculateAndValidateMinimalStrideOrThrow(sub_block_info.pixelType, sub_block_info.physicalSize.w, sub_block_info.physicalSize.h);
         const size_t expected_size = static_cast<size_t>(stride) * sub_block_info.physicalSize.h;
 
         size_t size;

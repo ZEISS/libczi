@@ -9,7 +9,9 @@
 
 #include <cstdint>
 
-/// Defines an alias representing a "handle to some object (created and used by the libCZIApi)".
+/// Handles are integer values managed by the caller and the libCZIApi. Copying a handle does not create
+/// another owned handle or extend its lifetime. After successful release, the handle and all copies must
+/// no longer be used. See the API documentation for handle ownership and lifetime requirements.
 typedef std::intptr_t ObjectHandle;
 
 /// (Immutable) Reserved value indicating an invalid object handle.

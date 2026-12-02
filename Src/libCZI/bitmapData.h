@@ -6,6 +6,8 @@
 
 #include <memory>
 #include <atomic>
+#include <stdexcept>
+#include <limits>
 #include "libCZI_Pixels.h"
 #include "CziUtils.h"
 #include "stdAllocator.h"
@@ -121,11 +123,16 @@ namespace libCZI
             }
 
         private:
-            static std::uint32_t CalcDefaultPitch(libCZI::PixelType pixeltype, int width)
+            static std::uint32_t CalcDefaultPitch(libCZI::PixelType pixeltype, std::uint32_t width)
             {
-                auto stride = CziUtils::GetBytesPerPel(pixeltype) * width;
+                std::uint64_t stride = CziUtils::GetBytesPerPel(pixeltype) * static_cast<std::uint64_t>(width);
                 stride = ((stride + 3) / 4) * 4;
-                return stride;
+                if (stride > (std::numeric_limits<std::uint32_t>::max)())
+                {
+                    throw std::overflow_error("Calculated pitch exceeds uint32_t maximum value");
+                }
+
+                return static_cast<std::uint32_t>(stride);
             }
 
             static void ThrowIfPointerIsNull(const void* ptr, uint64_t size)
@@ -149,7 +156,13 @@ namespace libCZI
         {
             if (pitch == 0)
             {
-                pitch = CalcDefaultPitch(pixeltype, width + 2 * extraColumns);
+                std::uint64_t width_including_border = static_cast<std::uint64_t>(width) + 2 * static_cast<std::uint64_t>(extraColumns);
+                if (width_including_border > (std::numeric_limits<std::uint32_t>::max)())
+                {
+                    throw std::overflow_error("Width with extra columns exceeds uint32_t maximum value");
+                }
+
+                pitch = CalcDefaultPitch(pixeltype, static_cast<std::uint32_t>(width_including_border));
             }
 
             auto s = std::make_shared<CBitmapData<tAllocator>>(pixeltype, width, height, pitch, extraRows, extraColumns);

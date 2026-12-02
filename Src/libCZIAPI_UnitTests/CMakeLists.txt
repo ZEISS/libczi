@@ -17,7 +17,8 @@ ADD_EXECUTABLE(libCZIAPI_UnitTests
     "MemoryOutputStream.cpp" 
     "SimpleBitmap.h" 
     "test_parameterhelpers.cpp"
-    "test_accessors.cpp")
+    "test_accessors.cpp"
+    "test_handle_type_safety.cpp")
 
 TARGET_LINK_LIBRARIES(libCZIAPI_UnitTests PRIVATE libCZIAPIStatic GTest::gtest GTest::gmock)
 
