@@ -120,7 +120,7 @@ void SubBlockCache::PruneByMemoryUsageAndElementCount(std::uint64_t max_memory_u
     const IntSize size = mask->GetSize();
 
     // ceil(width / 8) without wrapping when width is near UINT32_MAX
-    const std::uint64_t stride = static_cast<std::uint64_t>(size.w / 8 + (size.w % 8 != 0));
+    const std::uint64_t stride = size.w / 8 + (size.w % 8 != 0);
 
     return stride * size.h;
 }
