@@ -39,11 +39,12 @@ namespace
     }
 
     /// Allocates a segment payload with the caller-supplied allocator.
-    /// A non-positive size allocates nothing. A positive size that does not fit in size_t, or a failed allocation, is reported as out-of-memory.
+    /// A zero size allocates nothing, and nullptr is returned. A positive size that does not fit in size_t, or a failed allocation, is reported as out-of-memory.
+    /// A negative size is reported as out-of-memory.
     ///
     /// \param  allocate    The allocation function.
     /// \param  size        The payload size in bytes.
-    /// \returns    The allocated buffer, or null if \p size is not positive.
+    /// \returns    The allocated buffer, or null if \p size is zero.
     void* AllocatePayloadOrThrow(const std::function<void* (std::size_t)>& allocate, std::int64_t size)
     {
         if (size == 0)
@@ -433,9 +434,9 @@ using namespace libCZI::detail;
     lengthSubblockSegmentData = max(lengthSubblockSegmentData, static_cast<uint32_t>(SIZE_SUBBLOCKDATA_MINIMUM));
 
     auto deleter = [&](void* ptr) -> void {if (ptr) { allocateInfo.free(ptr); } };
-    std::unique_ptr<void, decltype(deleter)> pMetadataBuffer(subBlckSegment.data.MetadataSize > 0 ? AllocatePayloadOrThrow(allocateInfo.alloc, subBlckSegment.data.MetadataSize) : nullptr, deleter);
+    std::unique_ptr<void, decltype(deleter)> pMetadataBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, subBlckSegment.data.MetadataSize), deleter);
     std::unique_ptr<void, decltype(deleter)> pDataBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, subBlckSegment.data.DataSize), deleter);
-    std::unique_ptr<void, decltype(deleter)> pAttachmentBuffer(subBlckSegment.data.AttachmentSize > 0 ? AllocatePayloadOrThrow(allocateInfo.alloc, subBlckSegment.data.AttachmentSize) : nullptr, deleter);
+    std::unique_ptr<void, decltype(deleter)> pAttachmentBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, subBlckSegment.data.AttachmentSize), deleter);
 
     // TODO: now get the information from the SubBlockDirectoryEntryDV/DE structure, and figure out their size
     // TODO: compare this information against the information from the SubBlock-directory
@@ -745,8 +746,8 @@ using namespace libCZI::detail;
 
     // TODO: perform consistency checks...
     auto deleter = [&](void* ptr) -> void {if (ptr) { allocateInfo.free(ptr); } };
-    std::unique_ptr<void, decltype(deleter)> pXmlBuffer(metadataSegment.data.XmlSize > 0 ? AllocatePayloadOrThrow(allocateInfo.alloc, metadataSegment.data.XmlSize) : nullptr, deleter);
-    std::unique_ptr<void, decltype(deleter)> pAttachmentBuffer(metadataSegment.data.AttachmentSize > 0 ? AllocatePayloadOrThrow(allocateInfo.alloc, metadataSegment.data.AttachmentSize) : nullptr, deleter);
+    std::unique_ptr<void, decltype(deleter)> pXmlBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, metadataSegment.data.XmlSize), deleter);
+    std::unique_ptr<void, decltype(deleter)> pAttachmentBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, metadataSegment.data.AttachmentSize), deleter);
     if (pXmlBuffer)
     {
         try
