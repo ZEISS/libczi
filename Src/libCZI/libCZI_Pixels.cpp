@@ -25,7 +25,8 @@ namespace
             throw std::invalid_argument("extent must have non-zero width and height.");
         }
 
-        const size_t minimal_stride = (extent.w + 7) / 8;
+        // ceil(width / 8) without wrapping when width is near UINT32_MAX
+        const size_t minimal_stride = extent.w / 8 + (extent.w % 8 != 0);
         if (lockInfo.stride < minimal_stride)
         {
             throw std::invalid_argument("lockInfo.stride is too small for the specified stride.");
