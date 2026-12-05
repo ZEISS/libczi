@@ -7,8 +7,11 @@
 #include "../libCZI/CziParse.h"
 #include "../libCZI/CziStructs.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -148,6 +151,18 @@ namespace
         return buffer;
     }
 
+    /// Builds a sub-block directory header with the given UsedSize and no directory payload.
+    /// AllocatedSize is set to the same value. The size is accepted as an unsigned quantity, so a
+    /// negative value is a request for a huge buffer.
+    std::vector<std::uint8_t> CreateSubBlockDirectoryHeaderWithUsedSize(std::int64_t used_size)
+    {
+        std::vector<std::uint8_t> buffer(sizeof(SubBlockDirectorySegment), 0);
+        std::memcpy(buffer.data(), CCZIParse::SUBBLKDIRMAGIC, 16);
+        StoreLittleEndianInt64(buffer.data() + 16, used_size);
+        StoreLittleEndianInt64(buffer.data() + 24, used_size);
+        return buffer;
+    }
+
     void ExpectDirectoryDimensionCountRejected(std::int32_t dimension_count)
     {
         const auto buffer = CreateSubBlockDirectoryWithDimensionCount(dimension_count);
@@ -209,6 +224,97 @@ TEST(CZIParse, ParseSubblockDirectoryWithZeroDimensionCountIsAccepted)
         parse_options,
         nullptr));
     EXPECT_EQ(delivered_count, 1);
+}
+
+TEST(CZIParse, ParseSubblockDirectoryWithUnallocatableUsedSizeThrowsBadAlloc)
+{
+    const auto buffer = CreateSubBlockDirectoryHeaderWithUsedSize(-1);
+    CMemInputOutputStream stream(buffer.data(), buffer.size());
+
+    CCZIParse::SubblockDirectoryParseOptions parse_options;
+    parse_options.SetLaxParsing();
+    EXPECT_THROW(
+        CCZIParse::ReadSubBlockDirectory(
+            &stream,
+            0,
+            [](const CCziSubBlockDirectoryBase::SubBlkEntry&) {},
+            parse_options,
+            nullptr),
+        std::bad_alloc);
+}
+
+namespace
+{
+    std::vector<std::uint8_t> CreateMinimalSubBlockSegment(std::int64_t data_size)
+    {
+        static_assert(offsetof(SubBlockSegment, data.DataSize) == 40, "unexpected sub-block DataSize offset");
+        static_assert(offsetof(SubBlockSegment, data.entrySchema) == 48, "unexpected sub-block schema offset");
+        const std::size_t segment_size = sizeof(SegmentHeader) + SIZE_SUBBLOCKDATA_MINIMUM;
+        std::vector<std::uint8_t> buffer(segment_size, 0);
+        std::memcpy(buffer.data(), CCZIParse::SUBBLKMAGIC, 16);
+        StoreLittleEndianInt64(buffer.data() + offsetof(SubBlockSegment, data.DataSize), data_size);
+        buffer[48] = 'D';
+        buffer[49] = 'V';
+        return buffer;
+    }
+
+    std::vector<std::uint8_t> CreateMinimalAttachmentSegment(std::int64_t data_size)
+    {
+        std::vector<std::uint8_t> buffer(sizeof(AttachmentSegment), 0);
+        static_assert(offsetof(AttachmentSegment, data.DataSize) == sizeof(SegmentHeader), "unexpected attachment DataSize offset");
+        std::memcpy(buffer.data(), CCZIParse::ATTACHMENTBLKMAGIC, 16);
+        StoreLittleEndianInt64(buffer.data() + offsetof(AttachmentSegment, data.DataSize), data_size);
+        return buffer;
+    }
+
+    void ExpectPayloadLargerThanSizeTIsNotTruncated(
+        const std::vector<std::uint8_t>& segment,
+        const std::function<void(libCZI::IStream*, const CCZIParse::SubBlockStorageAllocate&)>& read_segment)
+    {
+        constexpr std::int64_t payload_size = 0x100000001LL;
+        bool allocator_called = false;
+        std::size_t requested_size = 0;
+        CCZIParse::SubBlockStorageAllocate allocate_info;
+        allocate_info.alloc = [&](std::size_t size) -> void*
+        {
+            allocator_called = true;
+            requested_size = size;
+            return nullptr;
+        };
+        allocate_info.free = [](void*) {};
+
+        CMemInputOutputStream stream(segment.data(), segment.size());
+        EXPECT_THROW(read_segment(&stream, allocate_info), std::bad_alloc);
+        if (sizeof(std::size_t) < sizeof(payload_size))
+        {
+            EXPECT_FALSE(allocator_called);
+        }
+        else
+        {
+            EXPECT_TRUE(allocator_called);
+            EXPECT_EQ(requested_size, static_cast<std::size_t>(payload_size));
+        }
+    }
+}
+
+TEST(CZIParse, ReadSubBlockDoesNotTruncatePayloadLargerThanSizeT)
+{
+    ExpectPayloadLargerThanSizeTIsNotTruncated(
+        CreateMinimalSubBlockSegment(0x100000001LL),
+        [](libCZI::IStream* stream, const CCZIParse::SubBlockStorageAllocate& allocate_info)
+        {
+            CCZIParse::ReadSubBlock(stream, 0, allocate_info);
+        });
+}
+
+TEST(CZIParse, ReadAttachmentDoesNotTruncatePayloadLargerThanSizeT)
+{
+    ExpectPayloadLargerThanSizeTIsNotTruncated(
+        CreateMinimalAttachmentSegment(0x100000001LL),
+        [](libCZI::IStream* stream, const CCZIParse::SubBlockStorageAllocate& allocate_info)
+        {
+            CCZIParse::ReadAttachment(stream, 0, allocate_info);
+        });
 }
 
 namespace

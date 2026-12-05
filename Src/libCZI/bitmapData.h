@@ -191,7 +191,8 @@ namespace libCZI
             {
                 if (pitch == 0)
                 {
-                    pitch = (width + 7) / 8; // 1 bit per pixel, so we need 1 byte for 8 pixels
+                    // ceil(width / 8) without wrapping when width is near UINT32_MAX
+                    pitch = width / 8 + (width % 8 != 0);
                 }
 
                 return std::make_shared<CBitonalBitmapData>(width, height, pitch);
@@ -201,7 +202,8 @@ namespace libCZI
             {
                 if (pitch == 0)
                 {
-                    pitch = (width + 7) / 8; // 1 bit per pixel, so we need 1 byte for 8 pixels
+                    // ceil(width / 8) without wrapping when width is near UINT32_MAX
+                    pitch = width / 8 + (width % 8 != 0);
                 }
 
                 return std::make_shared<CBitonalBitmapData<tAllocator>>(allocator, width, height, pitch);
@@ -209,13 +211,13 @@ namespace libCZI
 
             CBitonalBitmapData(tAllocator allocator, std::uint32_t width, std::uint32_t height, std::uint32_t pitch)
                 : width_in_pixels_(width),
-                bitmapData_(allocator, libCZI::PixelType::Gray8, (width + 7) / 8, height, pitch, 0, 0)
+                bitmapData_(allocator, libCZI::PixelType::Gray8, width / 8 + (width % 8 != 0), height, pitch, 0, 0)
             {
             }
 
             CBitonalBitmapData(std::uint32_t width, std::uint32_t height, std::uint32_t pitch)
                 : width_in_pixels_(width),
-                bitmapData_(libCZI::PixelType::Gray8, (width + 7) / 8, height, pitch, 0, 0)
+                bitmapData_(libCZI::PixelType::Gray8, width / 8 + (width % 8 != 0), height, pitch, 0, 0)
             {
             }
 

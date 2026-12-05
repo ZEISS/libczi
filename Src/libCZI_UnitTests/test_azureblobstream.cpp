@@ -111,8 +111,6 @@ static std::string GetAzureBlobStoreConnectionString()
 #endif
 
     return env_value ? std::string(env_value) : std::string();
-    
-    //return R"(DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://localhost:10000/devstoreaccount1;)";
 }
 
 TEST(AzureBlobStream, GetStatisticsFromBlobUsingConnectionString)

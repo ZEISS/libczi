@@ -159,14 +159,14 @@ void JxrDecode::Decode(
     }
 
     I32 width, height;
-    upDecoder->GetSize(upDecoder.get(), &width, &height);
+    err = upDecoder->GetSize(upDecoder.get(), &width, &height);
     if (Failed(err))
     {
         ThrowJxrlibError("'decoder::GetSize' failed", err);
     }
 
     PKPixelFormatGUID pixel_format_of_decoder;
-    upDecoder->GetPixelFormat(upDecoder.get(), &pixel_format_of_decoder);
+    err = upDecoder->GetPixelFormat(upDecoder.get(), &pixel_format_of_decoder);
     if (Failed(err))
     {
         ThrowJxrlibError("'decoder::GetPixelFormat' failed", err);
