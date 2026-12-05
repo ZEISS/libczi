@@ -46,9 +46,14 @@ namespace
     /// \returns    The allocated buffer, or null if \p size is not positive.
     void* AllocatePayloadOrThrow(const std::function<void* (std::size_t)>& allocate, std::int64_t size)
     {
-        if (size <= 0)
+        if (size == 0)
         {
             return nullptr;
+        }
+
+        if (size < 0)
+        {
+            throw std::bad_alloc();
         }
 
         const auto unsigned_size = static_cast<std::uint64_t>(size);
@@ -425,12 +430,12 @@ using namespace libCZI::detail;
     // the minimal size of the "subblock-segment-data" is given by "SIZE_SUBBLOCKDATA_MINIMUM", but the actual size of the
     //  data-structure (SubBlockDirectoryEntryDV) may be larger than that - so we need to take the max of the actual size and
     //  the reserved (minimal) size here
-    lengthSubblockSegmentData = max(lengthSubblockSegmentData, (uint32_t)SIZE_SUBBLOCKDATA_MINIMUM);
+    lengthSubblockSegmentData = max(lengthSubblockSegmentData, static_cast<uint32_t>(SIZE_SUBBLOCKDATA_MINIMUM));
 
-    auto deleter = [&](void* ptr) -> void {allocateInfo.free(ptr); };
-    std::unique_ptr<void, decltype(deleter)> pMetadataBuffer(subBlckSegment.data.MetadataSize > 0 ? allocateInfo.alloc(subBlckSegment.data.MetadataSize) : nullptr, deleter);
+    auto deleter = [&](void* ptr) -> void {if (ptr) { allocateInfo.free(ptr); } };
+    std::unique_ptr<void, decltype(deleter)> pMetadataBuffer(subBlckSegment.data.MetadataSize > 0 ? AllocatePayloadOrThrow(allocateInfo.alloc, subBlckSegment.data.MetadataSize) : nullptr, deleter);
     std::unique_ptr<void, decltype(deleter)> pDataBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, subBlckSegment.data.DataSize), deleter);
-    std::unique_ptr<void, decltype(deleter)> pAttachmentBuffer(subBlckSegment.data.AttachmentSize > 0 ? allocateInfo.alloc(subBlckSegment.data.AttachmentSize) : nullptr, deleter);
+    std::unique_ptr<void, decltype(deleter)> pAttachmentBuffer(subBlckSegment.data.AttachmentSize > 0 ? AllocatePayloadOrThrow(allocateInfo.alloc, subBlckSegment.data.AttachmentSize) : nullptr, deleter);
 
     // TODO: now get the information from the SubBlockDirectoryEntryDV/DE structure, and figure out their size
     // TODO: compare this information against the information from the SubBlock-directory
@@ -524,7 +529,7 @@ using namespace libCZI::detail;
         CCZIParse::ThrowIllegalData(offset, "Invalid Attachment-magic");
     }
 
-    auto deleter = [&](void* ptr) -> void {allocateInfo.free(ptr); };
+    auto deleter = [&](void* ptr) -> void {if (ptr) { allocateInfo.free(ptr); } };
     std::unique_ptr<void, decltype(deleter)> pAttchmntBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, attchmntSegment.data.DataSize), deleter);
 
     if (pAttchmntBuffer)
@@ -739,9 +744,9 @@ using namespace libCZI::detail;
     }
 
     // TODO: perform consistency checks...
-    auto deleter = [&](void* ptr) -> void {allocateInfo.free(ptr); };
-    std::unique_ptr<void, decltype(deleter)> pXmlBuffer(metadataSegment.data.XmlSize > 0 ? allocateInfo.alloc(metadataSegment.data.XmlSize) : nullptr, deleter);
-    std::unique_ptr<void, decltype(deleter)> pAttachmentBuffer(metadataSegment.data.AttachmentSize > 0 ? allocateInfo.alloc(static_cast<size_t>(metadataSegment.data.AttachmentSize)) : nullptr, deleter);
+    auto deleter = [&](void* ptr) -> void {if (ptr) { allocateInfo.free(ptr); } };
+    std::unique_ptr<void, decltype(deleter)> pXmlBuffer(metadataSegment.data.XmlSize > 0 ? AllocatePayloadOrThrow(allocateInfo.alloc, metadataSegment.data.XmlSize) : nullptr, deleter);
+    std::unique_ptr<void, decltype(deleter)> pAttachmentBuffer(metadataSegment.data.AttachmentSize > 0 ? AllocatePayloadOrThrow(allocateInfo.alloc, metadataSegment.data.AttachmentSize) : nullptr, deleter);
     if (pXmlBuffer)
     {
         try
