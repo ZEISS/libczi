@@ -10,6 +10,8 @@
 #include <functional>
 #include <vector>
 #include <map>
+#include <cstring>
+#include "libCZI_Config_Internal.h"
 #include "libCZI_Pixels.h"
 #include "libCZI_Utilities.h"
 
@@ -150,6 +152,22 @@ namespace libCZI
             static void ConvertInt64ToHostByteOrder(std::int64_t* p);
             static void ConvertUint64ToHostByteOrder(std::uint64_t* p) { ConvertInt64ToHostByteOrder(reinterpret_cast<int64_t*>(p)); }
             static void ConvertGuidToHostByteOrder(libCZI::GUID* p);
+
+            /// Reads an int64 value. The pointed-to value is not required to be 8-byte aligned.
+            /// When an unaligned load would fault, the value is copied with memcpy; otherwise it is loaded directly.
+            ///
+            /// \param  source  Pointer to the int64 value to read. Must not be null.
+            /// \returns    The value read from \p source.
+            static std::int64_t ReadUnalignedInt64(const std::int64_t* source)
+            {
+#if LIBCZI_SIGBUS_ON_UNALIGNEDINTEGERS
+                std::int64_t value;
+                std::memcpy(&value, source, sizeof(value));
+                return value;
+#else
+                return *source;
+#endif
+            }
 
             static bool TryParseInt32(const char* number, std::int32_t* pResult);
             static bool TryParseUInt32(const char* number, std::uint32_t* pResult);

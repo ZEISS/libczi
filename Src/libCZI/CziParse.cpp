@@ -5,10 +5,73 @@
 #include "libCZI.h"
 #include "CziParse.h"
 #include "CziStructs.h"
+#include "utilities.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <limits>
+#include <new>
+#include <type_traits>
 #include "Site.h"
+
+namespace
+{
+    /// Allocates a buffer of the requested size with malloc.
+    /// A request that does not fit in size_t, or a failed allocation of a non-zero size, is reported as out-of-memory.
+    ///
+    /// \param  size    The number of bytes to allocate.
+    /// \returns    The allocated buffer. May be null if \p size is zero.
+    void* AllocateOrThrow(std::uint64_t size)
+    {
+        if (size > static_cast<std::uint64_t>((std::numeric_limits<std::size_t>::max)()))
+        {
+            throw std::bad_alloc();
+        }
+
+        void* const buffer = malloc(static_cast<std::size_t>(size));
+        if (buffer == nullptr && size != 0)
+        {
+            throw std::bad_alloc();
+        }
+
+        return buffer;
+    }
+
+    /// Allocates a segment payload with the caller-supplied allocator.
+    /// A zero size allocates nothing, and nullptr is returned. A positive size that does not fit in size_t, or a failed allocation, is reported as out-of-memory.
+    /// A negative size is reported as out-of-memory.
+    ///
+    /// \param  allocate    The allocation function.
+    /// \param  size        The payload size in bytes.
+    /// \returns    The allocated buffer, or null if \p size is zero.
+    void* AllocatePayloadOrThrow(const std::function<void* (std::size_t)>& allocate, std::int64_t size)
+    {
+        if (size == 0)
+        {
+            return nullptr;
+        }
+
+        if (size < 0)
+        {
+            throw std::bad_alloc();
+        }
+
+        const auto unsigned_size = static_cast<std::uint64_t>(size);
+        if (unsigned_size > static_cast<std::uint64_t>((std::numeric_limits<std::size_t>::max)()))
+        {
+            throw std::bad_alloc();
+        }
+
+        void* const buffer = allocate(static_cast<std::size_t>(unsigned_size));
+        if (buffer == nullptr)
+        {
+            throw std::bad_alloc();
+        }
+
+        return buffer;
+    }
+}
 
 using namespace std;
 using namespace libCZI;
@@ -115,7 +178,7 @@ using namespace libCZI::detail;
     }
 
     // now read the used-size from stream
-    std::unique_ptr<void, decltype(free)*> pBuffer(malloc((size_t)subBlkDirSize), free);
+    std::unique_ptr<void, decltype(free)*> pBuffer(AllocateOrThrow(subBlkDirSize), free);
     try
     {
         str->Read(offset + sizeof(subBlckDirSegment), pBuffer.get(), subBlkDirSize, &bytesRead);
@@ -209,7 +272,7 @@ using namespace libCZI::detail;
     {
         // now read the AttachmentEntries
         const uint64_t attachmentEntriesSize = static_cast<uint64_t>(attachmentDirSegment.data.EntryCount) * sizeof(AttachmentEntryA1);
-        unique_ptr<AttachmentEntryA1, decltype(free)*> pBuffer(static_cast<AttachmentEntryA1*>(malloc((size_t)attachmentEntriesSize)), free);
+        unique_ptr<AttachmentEntryA1, decltype(free)*> pBuffer(static_cast<AttachmentEntryA1*>(AllocateOrThrow(attachmentEntriesSize)), free);
 
         // now read the attachment-entries
         try
@@ -239,7 +302,7 @@ using namespace libCZI::detail;
                 continue;
             }
 
-            ae.FilePosition = pSrc->FilePosition;
+            ae.FilePosition = Utilities::ReadUnalignedInt64(&pSrc->FilePosition);
             ae.ContentGuid = pSrc->ContentGuid;
             memcpy(&ae.ContentFileType[0], &pSrc->ContentFileType[0], sizeof(AttachmentEntryA1::ContentFileType));
             memcpy(&ae.Name[0], &pSrc->Name[0], sizeof(AttachmentEntryA1::Name));
@@ -308,7 +371,7 @@ using namespace libCZI::detail;
             {
                 str->Read(
                     offset + MinSizeSubBlockSegment,
-                    ((uint8_t*)(&subBlckSegment)) + MinSizeSubBlockSegment,
+                    reinterpret_cast<uint8_t*>(&subBlckSegment) + MinSizeSubBlockSegment,
                     remainingBytesToRead,
                     &bytesRead);
             }
@@ -368,13 +431,12 @@ using namespace libCZI::detail;
     // the minimal size of the "subblock-segment-data" is given by "SIZE_SUBBLOCKDATA_MINIMUM", but the actual size of the
     //  data-structure (SubBlockDirectoryEntryDV) may be larger than that - so we need to take the max of the actual size and
     //  the reserved (minimal) size here
-    lengthSubblockSegmentData = max(lengthSubblockSegmentData, (uint32_t)SIZE_SUBBLOCKDATA_MINIMUM);
+    lengthSubblockSegmentData = max(lengthSubblockSegmentData, static_cast<uint32_t>(SIZE_SUBBLOCKDATA_MINIMUM));
 
-    // TODO: if subBlckSegment.data.DataSize > size_t (=4GB for 32Bit) then bail out gracefully
-    auto deleter = [&](void* ptr) -> void {allocateInfo.free(ptr); };
-    std::unique_ptr<void, decltype(deleter)> pMetadataBuffer(subBlckSegment.data.MetadataSize > 0 ? allocateInfo.alloc(subBlckSegment.data.MetadataSize) : nullptr, deleter);
-    std::unique_ptr<void, decltype(deleter)> pDataBuffer(subBlckSegment.data.DataSize > 0 ? allocateInfo.alloc(static_cast<size_t>(subBlckSegment.data.DataSize)) : nullptr, deleter);
-    std::unique_ptr<void, decltype(deleter)> pAttachmentBuffer(subBlckSegment.data.AttachmentSize > 0 ? allocateInfo.alloc(subBlckSegment.data.AttachmentSize) : nullptr, deleter);
+    auto deleter = [&](void* ptr) -> void {if (ptr) { allocateInfo.free(ptr); } };
+    std::unique_ptr<void, decltype(deleter)> pMetadataBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, subBlckSegment.data.MetadataSize), deleter);
+    std::unique_ptr<void, decltype(deleter)> pDataBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, subBlckSegment.data.DataSize), deleter);
+    std::unique_ptr<void, decltype(deleter)> pAttachmentBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, subBlckSegment.data.AttachmentSize), deleter);
 
     // TODO: now get the information from the SubBlockDirectoryEntryDV/DE structure, and figure out their size
     // TODO: compare this information against the information from the SubBlock-directory
@@ -389,7 +451,7 @@ using namespace libCZI::detail;
             std::throw_with_nested(LibCZIIOException("Error reading FileHeaderSegment", offset + lengthSubblockSegmentData + sizeof(SegmentHeader), subBlckSegment.data.MetadataSize));
         }
 
-        if (static_cast<int32_t>(bytesRead) != subBlckSegment.data.MetadataSize)
+        if (bytesRead != static_cast<make_unsigned_t<decltype(subBlckSegment.data.MetadataSize)>>(subBlckSegment.data.MetadataSize))
         {
             CCZIParse::ThrowNotEnoughDataRead(offset + lengthSubblockSegmentData + sizeof(SegmentHeader), subBlckSegment.data.MetadataSize, bytesRead);
         }
@@ -406,7 +468,7 @@ using namespace libCZI::detail;
             std::throw_with_nested(LibCZIIOException("Error reading FileHeaderSegment", offset + lengthSubblockSegmentData + sizeof(SegmentHeader) + subBlckSegment.data.MetadataSize, subBlckSegment.data.DataSize));
         }
 
-        if (static_cast<int32_t>(bytesRead) != subBlckSegment.data.DataSize)
+        if (bytesRead != static_cast<make_unsigned_t<decltype(subBlckSegment.data.DataSize)>>(subBlckSegment.data.DataSize))
         {
             CCZIParse::ThrowNotEnoughDataRead(offset + lengthSubblockSegmentData + sizeof(SegmentHeader) + subBlckSegment.data.MetadataSize, subBlckSegment.data.DataSize, bytesRead);
         }
@@ -423,7 +485,7 @@ using namespace libCZI::detail;
             std::throw_with_nested(LibCZIIOException("Error reading FileHeaderSegment", offset + lengthSubblockSegmentData + sizeof(SegmentHeader) + subBlckSegment.data.MetadataSize + subBlckSegment.data.DataSize, subBlckSegment.data.AttachmentSize));
         }
 
-        if (static_cast<int32_t>(bytesRead) != subBlckSegment.data.AttachmentSize)
+        if (bytesRead != static_cast<make_unsigned_t<decltype(subBlckSegment.data.AttachmentSize)>>(subBlckSegment.data.AttachmentSize))
         {
             CCZIParse::ThrowNotEnoughDataRead(offset + lengthSubblockSegmentData + sizeof(SegmentHeader) + subBlckSegment.data.MetadataSize + subBlckSegment.data.DataSize, subBlckSegment.data.AttachmentSize, bytesRead);
         }
@@ -468,9 +530,8 @@ using namespace libCZI::detail;
         CCZIParse::ThrowIllegalData(offset, "Invalid Attachment-magic");
     }
 
-    // TODO: if subBlckSegment.data.DataSize > size_t (=4GB for 32Bit) then bail out gracefully
-    auto deleter = [&](void* ptr) -> void {allocateInfo.free(ptr); };
-    std::unique_ptr<void, decltype(deleter)> pAttchmntBuffer(attchmntSegment.data.DataSize > 0 ? allocateInfo.alloc(static_cast<size_t>(attchmntSegment.data.DataSize)) : nullptr, deleter);
+    auto deleter = [&](void* ptr) -> void {if (ptr) { allocateInfo.free(ptr); } };
+    std::unique_ptr<void, decltype(deleter)> pAttchmntBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, attchmntSegment.data.DataSize), deleter);
 
     if (pAttchmntBuffer)
     {
@@ -483,7 +544,7 @@ using namespace libCZI::detail;
             std::throw_with_nested(LibCZIIOException("Error reading AttachmentSegment", offset + 256 + sizeof(SegmentHeader), attchmntSegment.data.DataSize));
         }
 
-        if (static_cast<int32_t>(bytesRead) != attchmntSegment.data.DataSize)
+        if (bytesRead != static_cast<make_unsigned_t<decltype(attchmntSegment.data.DataSize)>>(attchmntSegment.data.DataSize))
         {
             CCZIParse::ThrowNotEnoughDataRead(offset + 256 + sizeof(SegmentHeader), attchmntSegment.data.DataSize, bytesRead);
         }
@@ -546,6 +607,7 @@ using namespace libCZI::detail;
 {
     CCziSubBlockDirectory::SubBlkEntry entry;
     entry.Invalidate();
+    const std::int64_t file_position = Utilities::ReadUnalignedInt64(&subBlkDirDV->FilePosition);
 
     bool x_was_given = false;
     bool y_was_given = false;
@@ -573,7 +635,7 @@ using namespace libCZI::detail;
                 {
                     // In this case we can immediately throw an exception (i.e. this options requires that the size of M is 1 for all subblocks).
                     stringstream string_stream;
-                    string_stream << "Size for dimension 'M' is expected to be 1, but found " << subBlkDirDV->DimensionEntries[i].Size << " (file-offset:" << subBlkDirDV->FilePosition << ").";
+                    string_stream << "Size for dimension 'M' is expected to be 1, but found " << subBlkDirDV->DimensionEntries[i].Size << " (file-offset:" << file_position << ").";
                     throw LibCZICZIParseException(string_stream.str().c_str(), LibCZICZIParseException::ErrorCode::NonConformingSubBlockDimensionEntry);
                 }
                 else
@@ -600,7 +662,7 @@ using namespace libCZI::detail;
                     string_stream
                         << "Physical size for dimension '" << Utils::DimensionToChar(dim)
                         << "' is expected to be 1, but found " << physicalSize
-                        << " (file-offset:" << subBlkDirDV->FilePosition << ").";
+                        << " (file-offset:" << file_position << ").";
                     throw LibCZICZIParseException(string_stream.str().c_str(), LibCZICZIParseException::ErrorCode::NonConformingSubBlockDimensionEntry);
                 }
             }
@@ -608,7 +670,7 @@ using namespace libCZI::detail;
             if (options.GetDimensionOtherThanMMustHaveSizeOne() && subBlkDirDV->DimensionEntries[i].Size != 1)
             {
                 stringstream string_stream;
-                string_stream << "Size for dimension '" << Utils::DimensionToChar(dim) << "' is expected to be 1, but found " << subBlkDirDV->DimensionEntries[i].Size << " (file-offset:" << subBlkDirDV->FilePosition << ").";
+                string_stream << "Size for dimension '" << Utils::DimensionToChar(dim) << "' is expected to be 1, but found " << subBlkDirDV->DimensionEntries[i].Size << " (file-offset:" << file_position << ").";
                 throw LibCZICZIParseException(string_stream.str().c_str(), LibCZICZIParseException::ErrorCode::NonConformingSubBlockDimensionEntry);
             }
         }
@@ -631,7 +693,7 @@ using namespace libCZI::detail;
             string_stream << "'X' and 'Y'";
         }
 
-        string_stream << " (file-offset:" << subBlkDirDV->FilePosition << ").";
+        string_stream << " (file-offset:" << file_position << ").";
         throw LibCZICZIParseException(string_stream.str().c_str(), LibCZICZIParseException::ErrorCode::NonConformingSubBlockDimensionEntry);
     }
 
@@ -644,12 +706,12 @@ using namespace libCZI::detail;
         {
             // this is not a pyramid-subblock, so we throw the exception
             stringstream string_stream;
-            string_stream << "Size for dimension 'M' for non-pyramid-subblock is expected to be 1, but found " << size_of_m_in_case_it_was_not_1 << " (file-offset:" << subBlkDirDV->FilePosition << ").";
+            string_stream << "Size for dimension 'M' for non-pyramid-subblock is expected to be 1, but found " << size_of_m_in_case_it_was_not_1 << " (file-offset:" << file_position << ").";
             throw LibCZICZIParseException(string_stream.str().c_str(), LibCZICZIParseException::ErrorCode::NonConformingSubBlockDimensionEntry);
         }
     }
 
-    entry.FilePosition = subBlkDirDV->FilePosition;
+    entry.FilePosition = file_position;
     entry.PixelType = subBlkDirDV->PixelType;
     entry.Compression = subBlkDirDV->Compression;
     entry.pyramid_type_from_spare = subBlkDirDV->_spare[0];
@@ -683,9 +745,9 @@ using namespace libCZI::detail;
     }
 
     // TODO: perform consistency checks...
-    auto deleter = [&](void* ptr) -> void {allocateInfo.free(ptr); };
-    std::unique_ptr<void, decltype(deleter)> pXmlBuffer(metadataSegment.data.XmlSize > 0 ? allocateInfo.alloc(metadataSegment.data.XmlSize) : nullptr, deleter);
-    std::unique_ptr<void, decltype(deleter)> pAttachmentBuffer(metadataSegment.data.AttachmentSize > 0 ? allocateInfo.alloc(static_cast<size_t>(metadataSegment.data.AttachmentSize)) : nullptr, deleter);
+    auto deleter = [&](void* ptr) -> void {if (ptr) { allocateInfo.free(ptr); } };
+    std::unique_ptr<void, decltype(deleter)> pXmlBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, metadataSegment.data.XmlSize), deleter);
+    std::unique_ptr<void, decltype(deleter)> pAttachmentBuffer(AllocatePayloadOrThrow(allocateInfo.alloc, metadataSegment.data.AttachmentSize), deleter);
     if (pXmlBuffer)
     {
         try
@@ -697,7 +759,7 @@ using namespace libCZI::detail;
             std::throw_with_nested(LibCZIIOException("Error reading MetaDataSegment", offset + sizeof(metadataSegment), metadataSegment.data.XmlSize));
         }
 
-        if (static_cast<int32_t>(bytesRead) != metadataSegment.data.XmlSize)
+        if (bytesRead != static_cast<make_unsigned_t<decltype(metadataSegment.data.XmlSize)>>(metadataSegment.data.XmlSize))
         {
             CCZIParse::ThrowNotEnoughDataRead(offset + sizeof(metadataSegment), metadataSegment.data.XmlSize, bytesRead);
         }
@@ -714,7 +776,7 @@ using namespace libCZI::detail;
             std::throw_with_nested(LibCZIIOException("Error reading MetaDataSegment", offset + sizeof(metadataSegment) + metadataSegment.data.XmlSize, metadataSegment.data.AttachmentSize));
         }
 
-        if (static_cast<int32_t>(bytesRead) != metadataSegment.data.AttachmentSize)
+        if (bytesRead != static_cast<make_unsigned_t<decltype(metadataSegment.data.AttachmentSize)>>(metadataSegment.data.AttachmentSize))
         {
             CCZIParse::ThrowNotEnoughDataRead(offset + sizeof(metadataSegment) + metadataSegment.data.XmlSize, metadataSegment.data.AttachmentSize, bytesRead);
         }
@@ -732,7 +794,7 @@ using namespace libCZI::detail;
 {
     if (isascii(c) != 0 && isupper(c) == 0)
     {
-        return (char)toupper(c);
+        return static_cast<char>(toupper(c));
     }
 
     return c;

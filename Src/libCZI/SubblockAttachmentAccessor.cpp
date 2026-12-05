@@ -203,13 +203,13 @@ libCZI::SubBlockAttachmentMaskInfoGeneral SubblockAttachmentAccessor::GetValidPi
         throw LibCZIException("Invalid dimensions for uncompressed bitonal bitmap.");
     }
 
-    const uint32_t minimal_stride = (mask_info.width + 7) / 8;
+    const uint32_t minimal_stride = mask_info.width / 8 + (mask_info.width % 8 != 0); // ceil(width / 8) without wrapping when width is near UINT32_MAX
     if (mask_info.stride < minimal_stride)
     {
         throw LibCZIException("Invalid stride for uncompressed bitonal bitmap.");
     }
 
-    size_t minimal_size = (mask_info.height - 1) * static_cast<size_t>(mask_info.stride) + minimal_stride;
+    uint64_t minimal_size = (mask_info.height - 1) * static_cast<uint64_t>(mask_info.stride) + minimal_stride;
     if (mask_info.size_data < minimal_size)
     {
         throw LibCZIException("Insufficient size of uncompressed bitonal bitmap pixel mask data.");
