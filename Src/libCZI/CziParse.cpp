@@ -794,7 +794,7 @@ using namespace libCZI::detail;
 {
     if (isascii(c) != 0 && isupper(c) == 0)
     {
-        return (char)toupper(c);
+        return static_cast<char>(toupper(c));
     }
 
     return c;
