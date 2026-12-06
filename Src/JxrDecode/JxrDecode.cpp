@@ -187,6 +187,11 @@ void JxrDecode::Decode(
         width,
         height);
 
+    if (get<0>(decode_info) == nullptr || get<1>(decode_info) == 0)
+    {
+        throw invalid_argument("get_destination_func returned a null destination");
+    }
+
     const PKRect rc{ 0, 0, width, height };
     err = upDecoder->Copy(
         upDecoder.get(),

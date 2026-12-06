@@ -11,6 +11,7 @@
 #include "testImage.h"
 #include "utils.h"
 #include "../libCZI/decoder.h"
+#include "../JxrDecode/JxrDecode.h"
 
 using namespace libCZI;
 using namespace libCZI::detail;
@@ -560,4 +561,28 @@ TEST(JxrlibCodec, DecodeMalformedJpgXrContainerSignatureRejectedCleanly)
         height,
         &strict_options),
         std::runtime_error);
+}
+
+TEST(JxrDecode, ContainerPixelFormatMismatchIsRejectedWithoutWritingPastBitmap)
+{
+    size_t size_encoded_data;
+    int expected_width, expected_height;
+    const auto ptr_encoded_data = CTestImage::GetJpgXrPixelformatMismatchImage(&size_encoded_data, &expected_width, &expected_height);
+
+    EXPECT_EQ(expected_width, 8u);
+    EXPECT_EQ(expected_height, 8u);
+    
+    bool provide_destination_func_called = false;
+    EXPECT_THROW(
+        JxrDecode::Decode(
+        ptr_encoded_data,
+        size_encoded_data,
+        [&](JxrDecode::PixelFormat /*pixel_format*/, uint32_t /*width*/, uint32_t /*height*/)
+            {
+                provide_destination_func_called = true;
+                return make_tuple(nullptr, 0);
+            }),
+        runtime_error);
+
+    EXPECT_FALSE(provide_destination_func_called);
 }
