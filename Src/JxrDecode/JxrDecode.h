@@ -85,22 +85,25 @@ namespace libCZI
 
             /// Decodes the specified data, giving an uncompressed bitmap.
             /// The course of action is as follows:
-            /// * The decoder will be initialized with the specified compressed data.  
-            /// * The characteristics of the compressed data will be determined - i.e. the pixel type, width, height, etc. are determined.  
-            /// * The 'get_destination_func' is called, passing in the pixel type, width, and height (as determined in the step before).    
-            /// * The 'get_destination_func' function  now is to check whether it can receive the bitmap (as reported). If it cannot, it   
+            /// * The decoder will be initialized with the specified compressed data.
+            /// * The characteristics of the compressed data will be determined - i.e. the pixel type, width, height, etc. are determined.
+            /// * The 'get_destination_func' is called, passing in the pixel type, width, and height (as determined in the step before).
+            /// * The 'get_destination_func' function  now is to check whether it can receive the bitmap (as reported). If it cannot, it
             ///   must throw an exception (which will be propagated to the caller). Otherwise, it must return a tuple, containing
             ///   a pointer to a buffer that can hold the uncompressed bitmap and the stride. This buffer must remain valid until the
             ///   function returns - either normally or by throwing an exception.
             /// Notes:
             /// * The decoder will call the 'get_destination_func' function only once, and the buffer must be valid  
             ///   until the method returns.
-            /// * The 'get_destination_func' function may choose to throw an exception (if the memory cannot be allocated,  
-            ///   or the reported characteristics are determined to be invalid, etc.). 
+            /// * The 'get_destination_func' function may choose to throw an exception (if the memory cannot be allocated,
+            ///   or the reported characteristics are determined to be invalid, etc.).
+            /// * If the callback returns a null destination pointer or a zero stride, decoding is stopped before pixels
+            ///   are copied and std::invalid_argument is thrown. This can be used to inspect image characteristics
+            ///   without decoding the bitmap.
             ///
             /// \param  ptrData                 Information describing the pointer.
             /// \param  size                    The size.
-            /// \param  get_destination_func    The get destination function.
+            /// \param  get_destination_func    Callback receiving the image characteristics and returning the destination and stride.
             static void Decode(
                     const void* ptrData,
                     size_t size,

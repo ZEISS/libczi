@@ -1846,6 +1846,7 @@ ERR JXRLIB_API(PKImageDecode_Initialize_WMP)(
     ERR err = WMP_errSuccess;
 
     CWMImageInfo* pII = NULL;
+    PKPixelInfo containerPixelInfo;
 
     //================================
     Call(JXRLIB_API(PKImageDecode_Initialize)(pID, pWS));
@@ -1863,6 +1864,17 @@ ERR JXRLIB_API(PKImageDecode_Initialize_WMP)(
     FailIf(ICERR_OK != JXRLIB_API(ImageStrDecGetInfo)(&pID->WMP.wmiI, &pID->WMP.wmiSCP), WMP_errFail);
     assert(Y_ONLY <= pID->WMP.wmiSCP.cfColorFormat && pID->WMP.wmiSCP.cfColorFormat < CFT_MAX);
     assert(BD_SHORT == pID->WMP.wmiSCP.bdBitDepth || BD_LONG == pID->WMP.wmiSCP.bdBitDepth);
+
+    // The destination bitmap is sized from the container pixel format, but the codec writes
+    // samples from the codestream color format and bit depth. Those must agree. An internal
+    // color format of NCOMPONENT is also invalid here: the codec then switches its output to
+    // one sample per channel, which the container format does not describe.
+    containerPixelInfo.pGUIDPixFmt = &pID->guidPixFormat;
+    Call(JXRLIB_API(PixelFormatLookup)(&containerPixelInfo, LOOKUP_FORWARD));
+    FailIf(pID->WMP.wmiI.cfColorFormat != containerPixelInfo.cfColorFormat ||
+        pID->WMP.wmiI.bdBitDepth != containerPixelInfo.bdBitDepth ||
+        pID->WMP.wmiSCP.cfColorFormat == NCOMPONENT,
+        WMP_errUnsupportedFormat);
 
     // If HD Photo container provided an orientation, this should override bitstream orientation
     // If container did NOT provide an orientation, force O_NONE. This is to be consistent with
