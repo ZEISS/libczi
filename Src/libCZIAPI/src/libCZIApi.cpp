@@ -28,26 +28,6 @@ namespace
         return result;
     }
 
-    DimBoundsInterop ConvertDimBounds(const libCZI::IDimBounds* dim_bounds)
-    {
-        DimBoundsInterop result = {};
-        int result_index = 0;
-        for (int i = static_cast<int>(libCZI::DimensionIndex::MinDim); i <= static_cast<int>(libCZI::DimensionIndex::MaxDim); ++i)
-        {
-            int start, size;
-            if (dim_bounds->TryGetInterval(static_cast<DimensionIndex>(i), &start, &size))
-            {
-                int index = i - static_cast<int>(libCZI::DimensionIndex::MinDim);
-                result.dimensions_valid |= (1 << index);
-                result.start[result_index] = start;
-                result.size[result_index] = size;
-                ++result_index;
-            }
-        }
-
-        return result;
-    }
-
     void CopyFromAttachmentInfoToAttachmentInfoInterop(const libCZI::AttachmentInfo& source, AttachmentInfoInterop& destination)
     {
         static_assert(sizeof(libCZI::GUID) == sizeof(destination.guid), "sizeof(..) of the GUID-structure is found to differ from expectation");
@@ -261,7 +241,7 @@ LibCZIApiErrorCode libCZI_ReaderGetStatisticsSimple(CziReaderObjectHandle reader
         statistics->max_m_index = statistics_data.maxMindex;
         statistics->bounding_box = ConvertIntRect(statistics_data.boundingBox);
         statistics->bounding_box_layer0 = ConvertIntRect(statistics_data.boundingBoxLayer0Only);
-        statistics->dim_bounds = ConvertDimBounds(&statistics_data.dimBounds);
+        statistics->dim_bounds = ParameterHelpers::ConvertDimBoundsToDimBoundsInterop(&statistics_data.dimBounds);
 
         return LibCZIApi_ErrorCode_OK;
     }
@@ -294,7 +274,7 @@ LibCZIApiErrorCode libCZI_ReaderGetStatisticsEx(CziReaderObjectHandle reader_obj
         statistics->max_m_index = statistics_data.maxMindex;
         statistics->bounding_box = ConvertIntRect(statistics_data.boundingBox);
         statistics->bounding_box_layer0 = ConvertIntRect(statistics_data.boundingBoxLayer0Only);
-        statistics->dim_bounds = ConvertDimBounds(&statistics_data.dimBounds);
+        statistics->dim_bounds = ParameterHelpers::ConvertDimBoundsToDimBoundsInterop(&statistics_data.dimBounds);
 
         int32_t i = 0;
         for (const auto& item : statistics_data.sceneBoundingBoxes)
@@ -2107,5 +2087,233 @@ LibCZIApiErrorCode libCZI_ReleaseChannelDisplaySettings(ChannelDisplaySettingsHa
 
     shared_channel_display_settings_wrapping_object->Invalidate();
     delete shared_channel_display_settings_wrapping_object;
+    return LibCZIApi_ErrorCode_OK;
+}
+
+//****************************************************************************************************
+
+LibCZIApiErrorCode libCZI_Utility_ParseCoordinate(const char* coordinate_string, CoordinateInterop* coordinate)
+{
+    if (coordinate_string == nullptr || coordinate == nullptr)
+    {
+        return LibCZIApi_ErrorCode_InvalidArgument;
+    }
+
+    try
+    {
+        CDimCoordinate parsed_coordinate;
+        if (!Utils::StringToDimCoordinate(coordinate_string, &parsed_coordinate))
+        {
+            return LibCZIApi_ErrorCode_InvalidArgument;
+        }
+
+        *coordinate = ParameterHelpers::ConvertIDimCoordinateToCoordinateInterop(&parsed_coordinate);
+        return LibCZIApi_ErrorCode_OK;
+    }
+    catch (const std::exception&)
+    {
+        return LibCZIApi_ErrorCode_UnspecifiedError;
+    }
+}
+
+LibCZIApiErrorCode libCZI_Utility_ParseDimBounds(const char* dimension_bounds_string, DimBoundsInterop* dim_bounds)
+{
+    if (dimension_bounds_string == nullptr || dim_bounds == nullptr)
+    {
+        return LibCZIApi_ErrorCode_InvalidArgument;
+    }
+
+    try
+    {
+        const CDimBounds parsed_dimension_bounds = CDimBounds::Parse(dimension_bounds_string);
+        *dim_bounds = ParameterHelpers::ConvertDimBoundsToDimBoundsInterop(&parsed_dimension_bounds);
+        return LibCZIApi_ErrorCode_OK;
+    }
+    catch (const std::exception&)
+    {
+        return LibCZIApi_ErrorCode_UnspecifiedError;
+    }
+}
+
+namespace
+{
+    constexpr std::uint32_t kSupportedDimensionBits = (1u << kMaxDimensionCount) - 1;
+
+    bool IsValidDimensionMask(std::uint32_t dimensions_valid)
+    {
+        return (dimensions_valid & ~kSupportedDimensionBits) == 0;
+    }
+
+    std::uint32_t DimensionBit(std::uint32_t dimension)
+    {
+        if (dimension < kDimensionMinValue || dimension > kDimensionMaxValue)
+        {
+            return 0;
+        }
+
+        return 1u << (dimension - kDimensionMinValue);
+    }
+
+    std::uint32_t CountDimensionBits(std::uint32_t bits)
+    {
+        std::uint32_t count = 0;
+        for (; bits != 0; bits &= bits - 1)
+        {
+            ++count;
+        }
+
+        return count;
+    }
+
+    std::uint32_t PackedDimensionIndex(std::uint32_t dimensions_valid, std::uint32_t dimension_bit)
+    {
+        return CountDimensionBits(dimensions_valid & (dimension_bit - 1));
+    }
+
+    void InsertPackedValue(std::int32_t* values, std::uint32_t index, std::uint32_t count)
+    {
+        std::copy_backward(values + index, values + count, values + count + 1);
+    }
+
+    void RemovePackedValue(std::int32_t* values, std::uint32_t index, std::uint32_t count)
+    {
+        std::copy(values + index + 1, values + count, values + index);
+        values[count - 1] = 0;
+    }
+}
+
+LibCZIApiErrorCode libCZI_Utility_GetCoordinateValue(const CoordinateInterop* coordinate, std::uint32_t dimension, std::int32_t* value)
+{
+    const auto bit = DimensionBit(dimension);
+    if (coordinate == nullptr || value == nullptr || bit == 0 || !IsValidDimensionMask(coordinate->dimensions_valid))
+    {
+        return LibCZIApi_ErrorCode_InvalidArgument;
+    }
+
+    if ((coordinate->dimensions_valid & bit) == 0)
+    {
+        return LibCZIApi_ErrorCode_DimensionNotPresent;
+    }
+
+    *value = coordinate->value[PackedDimensionIndex(coordinate->dimensions_valid, bit)];
+    return LibCZIApi_ErrorCode_OK;
+}
+
+LibCZIApiErrorCode libCZI_Utility_SetCoordinateValue(CoordinateInterop* coordinate, std::uint32_t dimension, std::int32_t value)
+{
+    const auto bit = DimensionBit(dimension);
+    if (coordinate == nullptr || bit == 0 || !IsValidDimensionMask(coordinate->dimensions_valid))
+    {
+        return LibCZIApi_ErrorCode_InvalidArgument;
+    }
+
+    const auto index = PackedDimensionIndex(coordinate->dimensions_valid, bit);
+    if ((coordinate->dimensions_valid & bit) == 0)
+    {
+        InsertPackedValue(coordinate->value, index, CountDimensionBits(coordinate->dimensions_valid));
+        coordinate->dimensions_valid |= bit;
+    }
+
+    coordinate->value[index] = value;
+    return LibCZIApi_ErrorCode_OK;
+}
+
+LibCZIApiErrorCode libCZI_Utility_ClearCoordinateDimension(CoordinateInterop* coordinate, std::uint32_t dimension)
+{
+    const auto bit = DimensionBit(dimension);
+    if (coordinate == nullptr || bit == 0 || !IsValidDimensionMask(coordinate->dimensions_valid))
+    {
+        return LibCZIApi_ErrorCode_InvalidArgument;
+    }
+
+    if ((coordinate->dimensions_valid & bit) != 0)
+    {
+        const auto index = PackedDimensionIndex(coordinate->dimensions_valid, bit);
+        RemovePackedValue(coordinate->value, index, CountDimensionBits(coordinate->dimensions_valid));
+        coordinate->dimensions_valid &= ~bit;
+    }
+
+    return LibCZIApi_ErrorCode_OK;
+}
+
+LibCZIApiErrorCode libCZI_Utility_GetDimBoundsInterval(const DimBoundsInterop* dim_bounds, std::uint32_t dimension, std::int32_t* start, std::int32_t* size)
+{
+    const auto bit = DimensionBit(dimension);
+    if (dim_bounds == nullptr || start == nullptr || size == nullptr || bit == 0 || !IsValidDimensionMask(dim_bounds->dimensions_valid))
+    {
+        return LibCZIApi_ErrorCode_InvalidArgument;
+    }
+
+    if ((dim_bounds->dimensions_valid & bit) == 0)
+    {
+        return LibCZIApi_ErrorCode_DimensionNotPresent;
+    }
+
+    const auto index = PackedDimensionIndex(dim_bounds->dimensions_valid, bit);
+    *start = dim_bounds->start[index];
+    *size = dim_bounds->size[index];
+    return LibCZIApi_ErrorCode_OK;
+}
+
+LibCZIApiErrorCode libCZI_Utility_SetDimBoundsInterval(DimBoundsInterop* dim_bounds, std::uint32_t dimension, std::int32_t start, std::int32_t size)
+{
+    const auto bit = DimensionBit(dimension);
+    if (dim_bounds == nullptr || bit == 0 || !IsValidDimensionMask(dim_bounds->dimensions_valid))
+    {
+        return LibCZIApi_ErrorCode_InvalidArgument;
+    }
+
+    const auto index = PackedDimensionIndex(dim_bounds->dimensions_valid, bit);
+    if ((dim_bounds->dimensions_valid & bit) == 0)
+    {
+        const auto count = CountDimensionBits(dim_bounds->dimensions_valid);
+        InsertPackedValue(dim_bounds->start, index, count);
+        InsertPackedValue(dim_bounds->size, index, count);
+        dim_bounds->dimensions_valid |= bit;
+    }
+
+    dim_bounds->start[index] = start;
+    dim_bounds->size[index] = size;
+    return LibCZIApi_ErrorCode_OK;
+}
+
+LibCZIApiErrorCode libCZI_Utility_ClearDimBoundsDimension(DimBoundsInterop* dim_bounds, std::uint32_t dimension)
+{
+    const auto bit = DimensionBit(dimension);
+    if (dim_bounds == nullptr || bit == 0 || !IsValidDimensionMask(dim_bounds->dimensions_valid))
+    {
+        return LibCZIApi_ErrorCode_InvalidArgument;
+    }
+
+    if ((dim_bounds->dimensions_valid & bit) != 0)
+    {
+        const auto index = PackedDimensionIndex(dim_bounds->dimensions_valid, bit);
+        const auto count = CountDimensionBits(dim_bounds->dimensions_valid);
+        RemovePackedValue(dim_bounds->start, index, count);
+        RemovePackedValue(dim_bounds->size, index, count);
+        dim_bounds->dimensions_valid &= ~bit;
+    }
+
+    return LibCZIApi_ErrorCode_OK;
+}
+
+LibCZIApiErrorCode libCZI_Utility_GetValidDimensions(std::uint32_t dimensions_valid, std::uint32_t* dimensions, std::uint32_t dimensions_capacity, std::uint32_t* dimension_count)
+{
+    if (dimensions == nullptr || dimension_count == nullptr || !IsValidDimensionMask(dimensions_valid) ||
+        dimensions_capacity < CountDimensionBits(dimensions_valid))
+    {
+        return LibCZIApi_ErrorCode_InvalidArgument;
+    }
+
+    std::uint32_t count = 0;
+    for (std::uint32_t dimension = kDimensionMinValue; dimension <= kDimensionMaxValue; ++dimension)
+    {
+        if ((dimensions_valid & DimensionBit(dimension)) != 0)
+        {
+            dimensions[count++] = dimension;
+        }
+    }
+
+    *dimension_count = count;
     return LibCZIApi_ErrorCode_OK;
 }

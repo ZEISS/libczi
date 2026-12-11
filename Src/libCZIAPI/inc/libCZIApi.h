@@ -749,4 +749,97 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_ReleaseDisplaySettings(DisplayS
 EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_ReleaseChannelDisplaySettings(ChannelDisplaySettingsHandle channel_display_settings_handle);
 
 // ChannelDisplaySettings functions end here
-// // ****************************************************************************************************
+// ****************************************************************************************************
+
+// ****************************************************************************************************
+// Utility functions begin here
+
+/// Parse a coordinate from dimension letters followed by signed 32-bit integer values, for example
+/// "T7 Z-2". Dimension letters are case-insensitive. On success, the values are packed in
+/// ascending dimension order as described by CoordinateInterop.
+///
+/// \param [in]  coordinate_string  The null-terminated coordinate string.
+/// \param [out] coordinate         The parsed coordinate. Written only on success.
+///
+/// \retval LibCZIApi_ErrorCode_OK                 The coordinate was parsed successfully.
+/// \retval LibCZIApi_ErrorCode_InvalidArgument    A pointer was null or the coordinate string could not be parsed.
+/// \retval LibCZIApi_ErrorCode_UnspecifiedError   Another error occurred while parsing or converting the coordinate.
+EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_Utility_ParseCoordinate(const char* coordinate_string, CoordinateInterop* coordinate);
+
+/// Parse dimension bounds from entries such as "T7:4 Z-2:3". Each entry begins with a
+/// case-insensitive dimension letter followed immediately by the start value, a colon, and the size.
+/// The start and size are signed 32-bit integers, and the size must be nonzero.
+/// On success, the starts and sizes are packed in ascending dimension order as described by DimBoundsInterop.
+///
+/// \param [in]  dimension_bounds_string  The null-terminated dimension bounds string.
+/// \param [out] dim_bounds               The parsed dimension bounds. Written only on success.
+///
+/// \retval LibCZIApi_ErrorCode_OK                 The dimension bounds were parsed successfully.
+/// \retval LibCZIApi_ErrorCode_InvalidArgument    A pointer was null.
+/// \retval LibCZIApi_ErrorCode_UnspecifiedError   An error occurred while parsing or converting the dimension bounds.
+EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_Utility_ParseDimBounds(const char* dimension_bounds_string, DimBoundsInterop* dim_bounds);
+
+/// Read a coordinate value by dimension ID (for example, kDimensionZ).
+/// \param [in]  coordinate  The packed coordinate.
+/// \param [in]  dimension   The dimension ID.
+/// \param [out] value       The coordinate value. Written only on success.
+/// \retval LibCZIApi_ErrorCode_OK                    The value was written.
+/// \retval LibCZIApi_ErrorCode_DimensionNotPresent   The dimension is absent.
+/// \retval LibCZIApi_ErrorCode_InvalidArgument       A pointer was null, the dimension ID was invalid, or the mask had unsupported bits.
+EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_Utility_GetCoordinateValue(const CoordinateInterop* coordinate, std::uint32_t dimension, std::int32_t* value);
+
+/// Insert or replace a coordinate value, preserving packed dimension order.
+/// \param [in,out] coordinate  The coordinate to update. Zero-initialize it to start with an empty coordinate.
+/// \param [in]     dimension   The dimension ID.
+/// \param [in]     value       The signed coordinate value.
+/// \retval LibCZIApi_ErrorCode_OK                The coordinate was updated.
+/// \retval LibCZIApi_ErrorCode_InvalidArgument   The coordinate pointer was null, the dimension ID was invalid, or the mask had unsupported bits.
+EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_Utility_SetCoordinateValue(CoordinateInterop* coordinate, std::uint32_t dimension, std::int32_t value);
+
+/// Remove a dimension from a coordinate, preserving packed dimension order.
+/// \param [in,out] coordinate  The coordinate to update.
+/// \param [in]     dimension   The dimension ID.
+/// \retval LibCZIApi_ErrorCode_OK                The dimension is now absent, including when it was already absent.
+/// \retval LibCZIApi_ErrorCode_InvalidArgument   The coordinate pointer was null, the dimension ID was invalid, or the mask had unsupported bits.
+EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_Utility_ClearCoordinateDimension(CoordinateInterop* coordinate, std::uint32_t dimension);
+
+/// Read a bounds interval by dimension ID (for example, kDimensionZ).
+/// \param [in]  dim_bounds  The packed dimension bounds.
+/// \param [in]  dimension   The dimension ID.
+/// \param [out] start       The start value. Written only on success.
+/// \param [out] size        The size value. Written only on success.
+/// \retval LibCZIApi_ErrorCode_OK                    The start and size were written.
+/// \retval LibCZIApi_ErrorCode_DimensionNotPresent   The dimension is absent.
+/// \retval LibCZIApi_ErrorCode_InvalidArgument       A pointer was null, the dimension ID was invalid, or the mask had unsupported bits.
+EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_Utility_GetDimBoundsInterval(const DimBoundsInterop* dim_bounds, std::uint32_t dimension, std::int32_t* start, std::int32_t* size);
+
+/// Insert or replace a bounds interval, preserving packed dimension order.
+/// \param [in,out] dim_bounds  The bounds to update. Zero-initialize them to start with empty bounds.
+/// \param [in]     dimension   The dimension ID.
+/// \param [in]     start       The signed start value.
+/// \param [in]     size        The signed size value.
+/// \retval LibCZIApi_ErrorCode_OK                The bounds were updated.
+/// \retval LibCZIApi_ErrorCode_InvalidArgument   The bounds pointer was null, the dimension ID was invalid, or the mask had unsupported bits.
+EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_Utility_SetDimBoundsInterval(DimBoundsInterop* dim_bounds, std::uint32_t dimension, std::int32_t start, std::int32_t size);
+
+/// Remove a dimension from bounds, preserving packed dimension order.
+/// \param [in,out] dim_bounds  The bounds to update.
+/// \param [in]     dimension   The dimension ID.
+/// \retval LibCZIApi_ErrorCode_OK                The dimension is now absent, including when it was already absent.
+/// \retval LibCZIApi_ErrorCode_InvalidArgument   The bounds pointer was null, the dimension ID was invalid, or the mask had unsupported bits.
+EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_Utility_ClearDimBoundsDimension(DimBoundsInterop* dim_bounds, std::uint32_t dimension);
+
+/// List the dimension IDs in a coordinate or bounds mask in ascending order.
+/// \param [in]  dimensions_valid     The mask from CoordinateInterop or DimBoundsInterop.
+/// \param [out] dimensions           Caller-provided array. Only the first *dimension_count entries
+///                                  are written on success.
+/// \param [in]  dimensions_capacity  The number of entries available in the dimensions array.
+/// \param [out] dimension_count      The number of IDs written, including zero for an empty mask.
+///                                  Written only on success.
+/// \retval LibCZIApi_ErrorCode_OK                The list and count were written.
+/// \retval LibCZIApi_ErrorCode_InvalidArgument   A pointer was null, the mask had unsupported bits,
+///                                              or the array capacity was too small. Both outputs are left untouched.
+EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_Utility_GetValidDimensions(std::uint32_t dimensions_valid, std::uint32_t* dimensions, std::uint32_t dimensions_capacity, std::uint32_t* dimension_count);
+
+// Utility functions end here
+// ****************************************************************************************************
