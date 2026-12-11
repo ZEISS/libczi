@@ -6,19 +6,20 @@
 ADD_EXECUTABLE(libCZIAPI_UnitTests 
     "test_misc.cpp"
     "test_CZIReader.cpp"
-    "main.cpp" 
-    "MemoryInputStream.h" 
+    "main.cpp"
+    "MemoryInputStream.h"
     "MemoryInputStream.cpp"
     "testdata.h"
-    "testdata.cpp" 
-    "utilities.h" 
-    "utilities.cpp" 
-    "MemoryOutputStream.h" 
-    "MemoryOutputStream.cpp" 
-    "SimpleBitmap.h" 
+    "testdata.cpp"
+    "utilities.h"
+    "utilities.cpp"
+    "MemoryOutputStream.h"
+    "MemoryOutputStream.cpp"
+    "SimpleBitmap.h"
     "test_parameterhelpers.cpp"
     "test_accessors.cpp"
-    "test_handle_type_safety.cpp")
+    "test_handle_type_safety.cpp"
+    "test_utility.cpp")
 
 TARGET_LINK_LIBRARIES(libCZIAPI_UnitTests PRIVATE libCZIAPIStatic GTest::gtest GTest::gmock)
 

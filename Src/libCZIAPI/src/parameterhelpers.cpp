@@ -596,6 +596,26 @@ std::string ParameterHelpers::trim(const std::string& str, const std::string& wh
     return result;
 }
 
+/*static*/DimBoundsInterop ParameterHelpers::ConvertDimBoundsToDimBoundsInterop(const libCZI::IDimBounds* dim_bounds)
+{
+    DimBoundsInterop result = {};
+    int result_index = 0;
+    for (int i = static_cast<int>(libCZI::DimensionIndex::MinDim); i <= static_cast<int>(libCZI::DimensionIndex::MaxDim); ++i)
+    {
+        int start, size;
+        if (dim_bounds->TryGetInterval(static_cast<libCZI::DimensionIndex>(i), &start, &size))
+        {
+            int index = i - static_cast<int>(libCZI::DimensionIndex::MinDim);
+            result.dimensions_valid |= (1 << index);
+            result.start[result_index] = start;
+            result.size[result_index] = size;
+            ++result_index;
+        }
+    }
+
+    return result;
+}
+
 /*static*/libCZI::ISingleChannelScalingTileAccessor::Options ParameterHelpers::ConvertSingleChannelScalingTileAccessorOptionsInteropToLibCZI(const AccessorOptionsInterop* options)
 {
     libCZI::ISingleChannelScalingTileAccessor::Options single_channel_tile_accessor_options;

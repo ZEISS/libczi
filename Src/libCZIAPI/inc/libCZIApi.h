@@ -749,4 +749,35 @@ EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_ReleaseDisplaySettings(DisplayS
 EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_ReleaseChannelDisplaySettings(ChannelDisplaySettingsHandle channel_display_settings_handle);
 
 // ChannelDisplaySettings functions end here
-// // ****************************************************************************************************
+// ****************************************************************************************************
+
+// ****************************************************************************************************
+// Utility functions begin here
+
+/// Parse a coordinate from dimension letters followed by signed 32-bit integer values, for example
+/// "T7 Z-2". Dimension letters are case-insensitive. On success, the values are packed in
+/// ascending dimension order as described by CoordinateInterop.
+///
+/// \param [in]  coordinate_string  The null-terminated coordinate string.
+/// \param [out] coordinate         The parsed coordinate. Written only on success.
+///
+/// \retval LibCZIApi_ErrorCode_OK                 The coordinate was parsed successfully.
+/// \retval LibCZIApi_ErrorCode_InvalidArgument    A pointer was null or the coordinate string could not be parsed.
+/// \retval LibCZIApi_ErrorCode_UnspecifiedError   Another error occurred while parsing or converting the coordinate.
+EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_Utility_ParseCoordinate(const char* coordinate_string, CoordinateInterop* coordinate);
+
+/// Parse dimension bounds from entries such as "T7:4 Z-2:3". Each entry begins with a
+/// case-insensitive dimension letter followed immediately by the start value, a colon, and the size.
+/// The start and size are signed 32-bit integers, and the size must be nonzero.
+/// On success, the starts and sizes are packed in ascending dimension order as described by DimBoundsInterop.
+///
+/// \param [in]  dimension_bounds_string  The null-terminated dimension bounds string.
+/// \param [out] dim_bounds               The parsed dimension bounds. Written only on success.
+///
+/// \retval LibCZIApi_ErrorCode_OK                 The dimension bounds were parsed successfully.
+/// \retval LibCZIApi_ErrorCode_InvalidArgument    A pointer was null.
+/// \retval LibCZIApi_ErrorCode_UnspecifiedError   An error occurred while parsing or converting the dimension bounds.
+EXTERNALLIBCZIAPI_API(LibCZIApiErrorCode) libCZI_Utility_ParseDimBounds(const char* dimension_bounds_string, DimBoundsInterop* dim_bounds);
+
+// Utility functions end here
+// ****************************************************************************************************

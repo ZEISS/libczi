@@ -76,6 +76,13 @@ public:
 
     static CoordinateInterop ConvertIDimCoordinateToCoordinateInterop(const libCZI::IDimCoordinate* coordinate);
 
+    /// Convert a dimension bounds from the libCZI-IDimBounds-representation to the interop-representation.
+    ///
+    /// \param  dim_bounds  The libCZI-IDimBounds-representation.
+    ///
+    /// \returns    The converted dimension bounds in the interop-representation.
+    static DimBoundsInterop ConvertDimBoundsToDimBoundsInterop(const libCZI::IDimBounds* dim_bounds);
+
     static libCZI::ISingleChannelScalingTileAccessor::Options ConvertSingleChannelScalingTileAccessorOptionsInteropToLibCZI(const AccessorOptionsInterop* options);
 
     static libCZI::Compositors::ChannelInfo ConvertCompositionChannelInfoInteropToChannelInfo(const CompositionChannelInfoInterop* composition_channel_info_interop);

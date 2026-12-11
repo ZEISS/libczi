@@ -28,26 +28,6 @@ namespace
         return result;
     }
 
-    DimBoundsInterop ConvertDimBounds(const libCZI::IDimBounds* dim_bounds)
-    {
-        DimBoundsInterop result = {};
-        int result_index = 0;
-        for (int i = static_cast<int>(libCZI::DimensionIndex::MinDim); i <= static_cast<int>(libCZI::DimensionIndex::MaxDim); ++i)
-        {
-            int start, size;
-            if (dim_bounds->TryGetInterval(static_cast<DimensionIndex>(i), &start, &size))
-            {
-                int index = i - static_cast<int>(libCZI::DimensionIndex::MinDim);
-                result.dimensions_valid |= (1 << index);
-                result.start[result_index] = start;
-                result.size[result_index] = size;
-                ++result_index;
-            }
-        }
-
-        return result;
-    }
-
     void CopyFromAttachmentInfoToAttachmentInfoInterop(const libCZI::AttachmentInfo& source, AttachmentInfoInterop& destination)
     {
         static_assert(sizeof(libCZI::GUID) == sizeof(destination.guid), "sizeof(..) of the GUID-structure is found to differ from expectation");
@@ -261,7 +241,7 @@ LibCZIApiErrorCode libCZI_ReaderGetStatisticsSimple(CziReaderObjectHandle reader
         statistics->max_m_index = statistics_data.maxMindex;
         statistics->bounding_box = ConvertIntRect(statistics_data.boundingBox);
         statistics->bounding_box_layer0 = ConvertIntRect(statistics_data.boundingBoxLayer0Only);
-        statistics->dim_bounds = ConvertDimBounds(&statistics_data.dimBounds);
+        statistics->dim_bounds = ParameterHelpers::ConvertDimBoundsToDimBoundsInterop(&statistics_data.dimBounds);
 
         return LibCZIApi_ErrorCode_OK;
     }
@@ -294,7 +274,7 @@ LibCZIApiErrorCode libCZI_ReaderGetStatisticsEx(CziReaderObjectHandle reader_obj
         statistics->max_m_index = statistics_data.maxMindex;
         statistics->bounding_box = ConvertIntRect(statistics_data.boundingBox);
         statistics->bounding_box_layer0 = ConvertIntRect(statistics_data.boundingBoxLayer0Only);
-        statistics->dim_bounds = ConvertDimBounds(&statistics_data.dimBounds);
+        statistics->dim_bounds = ParameterHelpers::ConvertDimBoundsToDimBoundsInterop(&statistics_data.dimBounds);
 
         int32_t i = 0;
         for (const auto& item : statistics_data.sceneBoundingBoxes)
@@ -2108,4 +2088,49 @@ LibCZIApiErrorCode libCZI_ReleaseChannelDisplaySettings(ChannelDisplaySettingsHa
     shared_channel_display_settings_wrapping_object->Invalidate();
     delete shared_channel_display_settings_wrapping_object;
     return LibCZIApi_ErrorCode_OK;
+}
+
+//****************************************************************************************************
+
+LibCZIApiErrorCode libCZI_Utility_ParseCoordinate(const char* coordinate_string, CoordinateInterop* coordinate)
+{
+    if (coordinate_string == nullptr || coordinate == nullptr)
+    {
+        return LibCZIApi_ErrorCode_InvalidArgument;
+    }
+
+    try
+    {
+        CDimCoordinate parsed_coordinate;
+        if (!Utils::StringToDimCoordinate(coordinate_string, &parsed_coordinate))
+        {
+            return LibCZIApi_ErrorCode_InvalidArgument;
+        }
+
+        *coordinate = ParameterHelpers::ConvertIDimCoordinateToCoordinateInterop(&parsed_coordinate);
+        return LibCZIApi_ErrorCode_OK;
+    }
+    catch (const std::exception&)
+    {
+        return LibCZIApi_ErrorCode_UnspecifiedError;
+    }
+}
+
+LibCZIApiErrorCode libCZI_Utility_ParseDimBounds(const char* dimension_bounds_string, DimBoundsInterop* dim_bounds)
+{
+    if (dimension_bounds_string == nullptr || dim_bounds == nullptr)
+    {
+        return LibCZIApi_ErrorCode_InvalidArgument;
+    }
+
+    try
+    {
+        const CDimBounds parsed_dimension_bounds = CDimBounds::Parse(dimension_bounds_string);
+        *dim_bounds = ParameterHelpers::ConvertDimBoundsToDimBoundsInterop(&parsed_dimension_bounds);
+        return LibCZIApi_ErrorCode_OK;
+    }
+    catch (const std::exception&)
+    {
+        return LibCZIApi_ErrorCode_UnspecifiedError;
+    }
 }
