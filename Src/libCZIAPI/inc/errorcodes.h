@@ -27,6 +27,9 @@ static constexpr LibCZIApiErrorCode LibCZIApi_ErrorCode_OutOfMemory = 3;
 /// A supplied index was out of range.
 static constexpr LibCZIApiErrorCode LibCZIApi_ErrorCode_IndexOutOfRange = 4;
 
+/// The requested dimension is valid but absent from the supplied coordinate or bounds.
+static constexpr LibCZIApiErrorCode LibCZIApi_ErrorCode_DimensionNotPresent = 5;
+
 /// A semantic error in using Lock/Unlock methods (e.g. of the bitmap object) was detected. Reasons could be
 /// an unbalanced number of Lock/Unlock calls, or the object was destroyed with a lock still held.
 static constexpr LibCZIApiErrorCode LibCZIApi_ErrorCode_LockUnlockSemanticViolated = 20;
